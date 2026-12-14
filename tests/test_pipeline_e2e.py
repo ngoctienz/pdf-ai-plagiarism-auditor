@@ -26,10 +26,13 @@ def _create_sample_pdf(pdf_path: Path) -> None:
     p2 = doc.new_page()
     ai_para = (
         "Furthermore, modern digital transformation plays a crucial role in optimizing enterprise workflows "
-        "in a comprehensive manner across multiple departments. Moreover, it is worth noting that automated "
-        "analytics pipelines deliver consistent scalability and measurable productivity improvements. "
-        "In conclusion, adopting a comprehensive cloud architecture ensures long-term operational resilience "
-        "for organizations seeking sustainable competitive advantages in global markets."
+        "in a comprehensive manner across multiple departments and operational units. Moreover, it is worth noting "
+        "that automated analytics pipelines deliver consistent scalability, predictable governance, and measurable "
+        "productivity improvements throughout the entire organization. Furthermore, integrating intelligent "
+        "decision-support tools enables leadership teams to streamline complex reporting cycles while maintaining "
+        "high reliability standards across distributed environments. In conclusion, adopting a comprehensive cloud "
+        "architecture plays a crucial role in ensuring long-term operational resilience for organizations seeking "
+        "sustainable competitive advantages in rapidly evolving global markets."
     )
     copied_para = (
         "Kien truc xu ly du lieu phan tan cho phep he thong mo rong theo chieu ngang tren nhieu nut tinh toan "

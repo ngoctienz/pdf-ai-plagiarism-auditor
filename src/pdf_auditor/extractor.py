@@ -28,21 +28,22 @@ from .text_utils import (
 )
 
 
+_BULLET_START_RE = re.compile(r"^\s*(?:[-•●▪◦*–—]|(?:\d+|[a-zA-Z])[\.\)])\s+")
+
+
 def _sort_blocks_reading_order(blocks: List[Dict[str, Any]], page_w: float) -> List[Dict[str, Any]]:
     """
-    Sắp xếp khối văn bản theo đúng thứ tự đọc tự nhiên (hỗ trợ cả bố cục 1 cột và 2 cột).
+    Sắp xếp khối văn bản theo đúng thứ tự đọc tự nhiên (hỗ trợ cả bố cục 1 cột và 2 cột,
+    kể cả trường hợp có bảng/hình/tiêu đề vắt ngang nằm GIỮA trang).
 
-    Với bài báo khoa học 2 cột (IEEE/ACM/tạp chí), `sort=True` mặc định của PyMuPDF
-    trộn dòng cột trái và cột phải theo trục Y. Hàm này tách rõ:
-      1. Khối tiêu đề/banner vắt ngang phía trên
-      2. Toàn bộ cột trái từ trên xuống
-      3. Toàn bộ cột phải từ trên xuống
-      4. Khối vắt ngang phía dưới (nếu có)
+    Cách phân dải ngang (Horizontal Band Segmentation):
+      - Các khối rộng vắt ngang (`wide_blocks`) sắp theo trục Y đóng vai trò vách ngăn ngang.
+      - Với mỗi khối rộng `wb`, phát hết cột trái phía trên `wb` -> cột phải phía trên `wb` -> `wb`.
+      - Cuối cùng phát cột trái -> cột phải nằm dưới khối rộng cuối cùng.
     """
     if len(blocks) < 4 or page_w <= 0:
         return blocks
 
-    mid = page_w * 0.50
     left_blocks: List[Dict[str, Any]] = []
     right_blocks: List[Dict[str, Any]] = []
     wide_blocks: List[Dict[str, Any]] = []
@@ -58,13 +59,30 @@ def _sort_blocks_reading_order(blocks: List[Dict[str, Any]], page_w: float) -> L
             wide_blocks.append(b)
 
     narrow_total = len(left_blocks) + len(right_blocks)
-    if len(left_blocks) >= 2 and len(right_blocks) >= 2 and narrow_total / len(blocks) >= 0.55:
-        col_top = min(b["bbox"][1] for b in left_blocks + right_blocks)
-        top_wide = sorted([b for b in wide_blocks if b["bbox"][3] <= col_top + 12.0], key=lambda b: (b["bbox"][1], b["bbox"][0]))
-        bot_wide = sorted([b for b in wide_blocks if b["bbox"][3] > col_top + 12.0], key=lambda b: (b["bbox"][1], b["bbox"][0]))
-        left_sorted = sorted(left_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
-        right_sorted = sorted(right_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
-        return top_wide + left_sorted + right_sorted + bot_wide
+    if len(left_blocks) >= 2 and len(right_blocks) >= 2 and narrow_total / len(blocks) >= 0.50:
+        left_rem = sorted(left_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
+        right_rem = sorted(right_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
+        wide_sorted = sorted(wide_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
+
+        ordered: List[Dict[str, Any]] = []
+        for wb in wide_sorted:
+            wb_top = wb["bbox"][1] + 4.0
+            # Khối cột có tâm dọc nằm phía trên đỉnh khối rộng thuộc dải phía trên
+            l_above = [b for b in left_rem if (b["bbox"][1] + b["bbox"][3]) * 0.5 < wb_top]
+            r_above = [b for b in right_rem if (b["bbox"][1] + b["bbox"][3]) * 0.5 < wb_top]
+            if l_above:
+                ordered.extend(l_above)
+                l_ids = {id(x) for x in l_above}
+                left_rem = [b for b in left_rem if id(b) not in l_ids]
+            if r_above:
+                ordered.extend(r_above)
+                r_ids = {id(x) for x in r_above}
+                right_rem = [b for b in right_rem if id(b) not in r_ids]
+            ordered.append(wb)
+
+        ordered.extend(left_rem)
+        ordered.extend(right_rem)
+        return ordered
 
     return blocks
 
@@ -183,7 +201,14 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
                         and -5.0 <= v_gap <= 22.0
                         and same_col
                     )
-                    if (-5.0 <= v_gap <= 14.0 and same_col and prev_incomplete) or both_short:
+                    bullet_chain = (
+                        blk["word_count"] < config.min_words
+                        and prev["word_count"] < 220
+                        and -5.0 <= v_gap <= 22.0
+                        and same_col
+                        and bool(_BULLET_START_RE.match(blk["text"]))
+                    )
+                    if (-5.0 <= v_gap <= 14.0 and same_col and prev_incomplete) or both_short or bullet_chain:
                         prev["text"] = f"{prev['text']} {blk['text']}".strip()
                         prev["raw_lines"].extend(blk["raw_lines"])
                         prev["line_bboxes"].extend(blk["line_bboxes"])

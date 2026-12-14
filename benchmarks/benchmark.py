@@ -92,19 +92,124 @@ def fetch_iccsies_sample(per_offset: int = 10, offset_shift: int = 2000) -> List
     return rows
 
 
-def score_rows(rows: List[Row], scorer: str) -> List[float]:
+def _fit_sigmoid_1d(
+    raw_values: List[float],
+    labels: List[int],
+    higher_is_ai: bool = True,
+) -> Dict[str, float]:
+    """Khớp tham số (midpoint, slope) cho hàm sigmoid 1D trên tập hiệu chuẩn (pure Python)."""
+    pairs = [(x, y) for x, y in zip(raw_values, labels) if x is not None and math.isfinite(x)]
+    if len(pairs) < 6 or len({y for _, y in pairs}) < 2:
+        return {}
+
+    xs = [x for x, _ in pairs]
+    ys = [float(y) for _, y in pairs]
+    mu = sum(xs) / len(xs)
+    sd = math.sqrt(sum((x - mu) ** 2 for x in xs) / len(xs)) or 1.0
+    zs = [(x - mu) / sd for x in xs]
+
+    # Logistic regression với L2 nhẹ: P(y=1) = sigmoid(w * z + b)
+    w = 1.0 if higher_is_ai else -1.0
+    b = 0.0
+    lr = 0.25
+    l2 = 1e-2
+    n = float(len(zs))
+    for _ in range(400):
+        gw = 0.0
+        gb = 0.0
+        for z, y in zip(zs, ys):
+            p = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, w * z + b))))
+            err = p - y
+            gw += err * z
+            gb += err
+        w -= lr * (gw / n + l2 * w)
+        b -= lr * (gb / n)
+
+    # Quy đổi về dạng chuẩn của pdf_auditor:
+    # - higher_is_ai=True (Fast-DetectGPT): sigmoid(slope * (x - midpoint))
+    # - higher_is_ai=False (Binoculars)   : sigmoid(-slope * (x - midpoint))
+    raw_slope = w / sd
+    if abs(raw_slope) < 1e-6:
+        return {}
+    midpoint = mu - (b / w) * sd
+    slope = abs(raw_slope)
+    return {
+        "midpoint": round(midpoint, 4),
+        "slope": round(slope, 4),
+        "higher_is_ai": higher_is_ai,
+    }
+
+
+def score_rows(rows: List[Row], scorer: str) -> Tuple[List[float], List[Dict[str, object]]]:
+    """Chấm điểm từng mẫu và trả về (danh sách điểm 0..100, chi tiết điểm thô từng lớp)."""
     if scorer.startswith("column:"):
         col = scorer.split(":", 1)[1]
-        return [float(r[col]) for r in rows]  # type: ignore[arg-type]
+        scores = []
+        records: List[Dict[str, object]] = []
+        for r in rows:
+            if col not in r or r[col] is None:
+                raise ValueError(f"Thiếu cột '{col}' trong dữ liệu đầu vào.")
+            val = float(r[col])  # type: ignore[arg-type]
+            scores.append(val)
+            records.append(
+                {
+                    "label": r["label"],
+                    "domain": r.get("domain", "unknown"),
+                    "word_count": len(str(r["text"]).split()),
+                    "score": val,
+                    col: val,
+                }
+            )
+        return scores, records
+
     if scorer == "stylometry":
         from pdf_auditor.ai_detectors.stylometry_layer import (
             compute_stylometry_vn,
             get_vietnamese_tokenizer,
         )
 
-        tokenize_fn, _ = get_vietnamese_tokenizer()
-        return [compute_stylometry_vn(str(r["text"]), tokenize_fn)[0] for r in rows]
+        tokenize_fn, stylo_engine = get_vietnamese_tokenizer()
+        scores = []
+        records = []
+        for r in rows:
+            txt = str(r["text"])
+            sp, burst, ttr, cliche_hits, _ = compute_stylometry_vn(txt, tokenize_fn)
+            scores.append(sp)
+            records.append(
+                {
+                    "label": r["label"],
+                    "domain": r.get("domain", "unknown"),
+                    "word_count": len(txt.split()),
+                    "score": sp,
+                    "stylometry_prob": sp,
+                    "burstiness_std": burst,
+                    "ttr_value": ttr,
+                    "cliche_hits": cliche_hits,
+                    "stylometry_engine": stylo_engine,
+                }
+            )
+        return scores, records
+
     if scorer in ("binoculars", "fastdetect", "ensemble"):
+        try:
+            import torch  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError(
+                f"Không thể chạy --scorer {scorer} vì chưa cài PyTorch. "
+                "Hãy chạy trên môi trường có GPU/PyTorch (vd Google Colab) hoặc cài: pip install -e \".[full]\""
+            ) from exc
+
+        if scorer in ("binoculars", "ensemble"):
+            try:
+                import binoculars  # noqa: F401
+            except ImportError as exc:
+                if scorer == "binoculars":
+                    raise RuntimeError(
+                        "Không thể chạy --scorer binoculars vì chưa cài gói `binoculars` "
+                        "(git clone https://github.com/ahans30/Binoculars.git && pip install -e ./Binoculars --no-deps)."
+                    ) from exc
+
+        from pdf_auditor.ai_detectors.calibration import binoculars_score_to_prob, fastdetect_score_to_prob
         from pdf_auditor.ai_detectors.ensemble import run_ai_detectors
         from pdf_auditor.models import AuditConfig, PageResult, ParagraphResult
 
@@ -137,18 +242,83 @@ def score_rows(rows: List[Row], scorer: str) -> List[float]:
             exclude_quotes=False,
             exclude_references=False,
         )
-        run_ai_detectors(pages, cfg)
-        out: List[float] = []
-        for p in pages:
+        active_models, fd_model_used = run_ai_detectors(pages, cfg)
+
+        # Kiểm tra chặt: tuyệt đối không âm thầm trả điểm 50.0 giả khi mô hình lỗi/thiếu!
+        if scorer == "binoculars":
+            missing = sum(1 for p in pages if p.paragraphs[0].bino_raw_score is None)
+            if missing == len(pages):
+                raise RuntimeError(
+                    "Lớp Binoculars không trả về điểm thô nào (kiểm tra cài đặt `binoculars`, VRAM hoặc lỗi tải model)."
+                )
+        elif scorer == "fastdetect":
+            missing = sum(1 for p in pages if p.paragraphs[0].fastdetect_raw_score is None)
+            if missing == len(pages):
+                raise RuntimeError(
+                    f"Lớp Fast-DetectGPT không trả về điểm thô nào (model={fd_model_used})."
+                )
+        elif scorer == "ensemble":
+            has_any_neural = any(
+                p.paragraphs[0].bino_raw_score is not None or p.paragraphs[0].fastdetect_raw_score is not None
+                for p in pages
+            )
+            if not has_any_neural:
+                raise RuntimeError(
+                    f"Scorer `ensemble` không chạy được lớp neural nào (active_models={active_models}). "
+                    "Hãy chạy trên môi trường có GPU/PyTorch + Binoculars/Transformers."
+                )
+
+        scores = []
+        records = []
+        for r, p in zip(rows, pages):
             pa = p.paragraphs[0]
+            bino_raw = pa.bino_raw_score
+            fd_raw = pa.fastdetect_raw_score
+            bino_unshrunk = (
+                binoculars_score_to_prob(bino_raw, cfg.bino_midpoint, cfg.bino_slope)
+                if bino_raw is not None
+                else None
+            )
+            fd_unshrunk = (
+                fastdetect_score_to_prob(fd_raw, cfg.fastdetect_midpoint, cfg.fastdetect_slope)
+                if fd_raw is not None
+                else None
+            )
             if scorer == "binoculars":
-                out.append(float(pa.bino_ai_prob if pa.bino_ai_prob is not None else 50.0))
+                if bino_unshrunk is None:
+                    raise RuntimeError(f"Mẫu trang {p.page_num} thiếu điểm bino_raw_score.")
+                sc = bino_unshrunk
             elif scorer == "fastdetect":
-                out.append(float(pa.fastdetect_ai_prob if pa.fastdetect_ai_prob is not None else 50.0))
+                if fd_unshrunk is None:
+                    raise RuntimeError(f"Mẫu trang {p.page_num} thiếu điểm fastdetect_raw_score.")
+                sc = fd_unshrunk
             else:
-                out.append(float(pa.ensemble_ai_prob))
-        return out
-    raise ValueError(f"Scorer không hỗ trợ: {scorer} (hỗ trợ: stylometry, binoculars, fastdetect, ensemble, column:<tên>)")
+                sc = float(pa.ensemble_ai_prob)
+
+            scores.append(sc)
+            records.append(
+                {
+                    "label": r["label"],
+                    "domain": r.get("domain", "unknown"),
+                    "word_count": pa.effective_word_count,
+                    "score": sc,
+                    "bino_raw": bino_raw,
+                    "bino_prob_unshrunk": bino_unshrunk,
+                    "bino_prob_shrunk": pa.bino_ai_prob,
+                    "fastdetect_raw": fd_raw,
+                    "fastdetect_prob_unshrunk": fd_unshrunk,
+                    "fastdetect_prob_shrunk": pa.fastdetect_ai_prob,
+                    "stylometry_prob": pa.stylometry_ai_prob,
+                    "ensemble_prob": pa.ensemble_ai_prob,
+                    "ai_level": pa.ai_level,
+                    "confidence": pa.confidence,
+                }
+            )
+        return scores, records
+
+    raise ValueError(
+        f"Scorer không hỗ trợ: {scorer} (hỗ trợ: stylometry, binoculars, fastdetect, ensemble, column:<tên>)"
+    )
 
 
 def auroc(labels: List[int], scores: List[float]) -> float:
@@ -231,9 +401,18 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--source", choices=["iccsies"], default=None)
     ap.add_argument("--data", default=None, help="File JSONL/CSV có text + label")
-    ap.add_argument("--scorer", default="stylometry", help="stylometry hoặc column:<tên cột điểm>")
+    ap.add_argument(
+        "--scorer",
+        default="stylometry",
+        help="stylometry | binoculars | fastdetect | ensemble | column:<tên cột>",
+    )
     ap.add_argument("--per-offset", type=int, default=10)
-    ap.add_argument("--out", default=None, help="Ghi kết quả JSON vào file này")
+    ap.add_argument("--out", default=None, help="Ghi kết quả tổng hợp JSON vào file này")
+    ap.add_argument(
+        "--dump-scores",
+        default=None,
+        help="Xuất điểm thô & xác suất từng mẫu ra JSONL để hiệu chuẩn midpoint/slope ngoại tuyến",
+    )
     args = ap.parse_args()
 
     if args.source == "iccsies":
@@ -244,7 +423,7 @@ def main() -> int:
         ap.error("Cần --source iccsies hoặc --data <file>")
 
     labels = [int(r["label"]) for r in rows]  # type: ignore[arg-type]
-    scores = score_rows(rows, args.scorer)
+    scores, records = score_rows(rows, args.scorer)
     calib_idx, test_idx = stratified_split(rows, scores)
     calib_labels = [labels[i] for i in calib_idx]
     calib_scores = [scores[i] for i in calib_idx]
@@ -262,6 +441,21 @@ def main() -> int:
         "length_slices": length_slices(rows, labels, scores),
         "operating_points": {},
     }
+
+    # Nếu có điểm thô (Binoculars / Fast-DetectGPT), tự động gợi ý midpoint/slope trên tập hiệu chuẩn
+    if args.scorer in ("binoculars", "ensemble") and any(r.get("bino_raw") is not None for r in records):
+        raw_c = [float(records[i]["bino_raw"]) for i in calib_idx if records[i].get("bino_raw") is not None]
+        lbl_c = [labels[i] for i in calib_idx if records[i].get("bino_raw") is not None]
+        fitted = _fit_sigmoid_1d(raw_c, lbl_c, higher_is_ai=False)
+        if fitted:
+            result["suggested_binoculars_calibration"] = fitted
+    if args.scorer in ("fastdetect", "ensemble") and any(r.get("fastdetect_raw") is not None for r in records):
+        raw_c = [float(records[i]["fastdetect_raw"]) for i in calib_idx if records[i].get("fastdetect_raw") is not None]
+        lbl_c = [labels[i] for i in calib_idx if records[i].get("fastdetect_raw") is not None]
+        fitted = _fit_sigmoid_1d(raw_c, lbl_c, higher_is_ai=True)
+        if fitted:
+            result["suggested_fastdetect_calibration"] = fitted
+
     for target in (0.01, 0.05, 0.10):
         thr = threshold_for_fpr(calib_labels, calib_scores, target)
         m = metrics_at(test_labels, test_scores, thr)
@@ -278,6 +472,11 @@ def main() -> int:
     if args.out:
         Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"Đã ghi {args.out}", file=sys.stderr)
+    if args.dump_scores:
+        with open(args.dump_scores, "w", encoding="utf-8") as fh:
+            for rec in records:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        print(f"Đã xuất {len(records)} dòng điểm thô ra {args.dump_scores}", file=sys.stderr)
     return 0
 
 

@@ -101,30 +101,58 @@ def compute_stylometry_vn(text: str, vi_tokenize_fn: Any) -> Tuple[float, float,
         heuristic = 0.5 * heuristic + 0.5 * 45.0
 
     # Trộn với mô hình logistic hiệu chuẩn trên dữ liệu thật (văn dài).
-    # Đo trên mẫu phân tầng 500 bài ICCIES-2025 (250 người / 250 AI, 200-400 từ):
-    # AUROC kiểm chứng chéo 0,91 cho mô hình đặc trưng; thang heuristic cũ
-    # gần như không bao giờ chạm ngưỡng vote ở văn dài (trung bình người 12,5 /
-    # AI 26,0). Mô hình chỉ đáng tin khi đủ dài nên trọng số tăng theo số từ
-    # và đặc trưng được chặn ngoại lai để tránh lệch miền (văn học thuật ngắn).
+    # QUAN TRỌNG: Hệ số logistic (_LOGI_MU, _LOGI_SD, _LOGI_W) được huấn luyện với
+    # tokenizer tách khoảng trắng chuẩn (KHÔNG nối từ ghép pyvi), vì vậy phải luôn
+    # trích đặc trưng logistic bằng đúng tokenizer đó để tránh lệch phân phối khi
+    # máy có cài `pyvi` (Colab) so với khi không cài `pyvi` (local).
     words_total = count_words(text)
     if words_total < 90:
         stylo_prob = heuristic
     else:
-        cv_val = (std_l / max(1.0, float(np.mean(sent_lengths)))) if len(sent_lengths) >= 2 else 0.35
-        bigrams = list(zip(words_vi, words_vi[1:]))
-        rep_bigram = 1.0 - len(set(bigrams)) / max(1, len(bigrams))
-        feats = [
-            cv_val,
-            cliche_per_100w,
-            ttr_val,
-            len(re.findall(r"\d+", text)) / max(1, words_total) * 100.0,
-            rep_bigram,
-            len(re.findall(r"[,;:]", text)) / max(1, words_total) * 100.0,
-        ]
+        feats = _extract_logistic_features(text, cliche_per_100w, words_total)
         logistic = _logistic_stylo_prob(feats)
         w_log = min(0.75, (words_total - 90) / 130.0 * 0.75)
         stylo_prob = (1.0 - w_log) * heuristic + w_log * logistic
     return round(stylo_prob, 1), round(std_l, 2), round(ttr_val, 3), cliche_hits, matched_cliches
+
+
+def _extract_logistic_features(text: str, cliche_per_100w: float, words_total: int) -> List[float]:
+    """Trích đúng 6 đặc trưng logistic với tokenizer cố định (khớp 100% lúc huấn luyện)."""
+    raw_sents = [s.strip() for s in re.split(r"(?<=[.!?…])\s+|\n+", text) if s.strip()]
+    sent_lengths: List[int] = []
+    for sent in raw_sents:
+        toks = re.findall(r"[A-Za-zÀ-ỹ0-9_]+", sent)
+        if len(toks) >= 3:
+            sent_lengths.append(len(toks))
+    if len(sent_lengths) >= 2:
+        cv_val = float(np.std(sent_lengths)) / max(1.0, float(np.mean(sent_lengths)))
+    else:
+        cv_val = 0.35
+
+    words_basic = [w.lower() for w in re.findall(r"[A-Za-zÀ-ỹ][A-Za-zÀ-ỹ0-9_]*", text)]
+    n_w = len(words_basic)
+    if n_w == 0:
+        mattr = 0.0
+    else:
+        win = min(50, n_w)
+        if n_w <= win:
+            mattr = len(set(words_basic)) / n_w
+        else:
+            step = max(1, (n_w - win) // 25)
+            mattr = float(
+                np.mean([len(set(words_basic[i : i + win])) / win for i in range(0, n_w - win + 1, step)])
+            )
+
+    bigrams = list(zip(words_basic, words_basic[1:]))
+    rep_bigram = 1.0 - len(set(bigrams)) / max(1, len(bigrams))
+    return [
+        cv_val,
+        cliche_per_100w,
+        mattr,
+        len(re.findall(r"\d+", text)) / max(1, words_total) * 100.0,
+        rep_bigram,
+        len(re.findall(r"[,;:]", text)) / max(1, words_total) * 100.0,
+    ]
 
 
 # Hệ số logistic huấn luyện trên mẫu phân tầng ICCIES-2025-DetectAI/

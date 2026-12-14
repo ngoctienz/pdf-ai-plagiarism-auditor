@@ -61,25 +61,124 @@ def extract_spans_from_marked_text(marked_text: str, start_marker: str, end_mark
     return merge_intervals(spans)
 
 
-def _read_docx_text(docx_path: Path) -> str:
-    """Đọc toàn bộ đoạn văn bản từ file Microsoft Word (.docx) chỉ dùng thư viện chuẩn."""
-    try:
-        with zipfile.ZipFile(str(docx_path), "r") as zf:
-            xml_bytes = zf.read("word/document.xml")
-    except Exception:
-        return ""
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_MC_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+
+
+def _extract_docx_xml_paragraphs(xml_bytes: bytes) -> List[str]:
+    """
+    Trích xuất toàn bộ đoạn văn từ một file XML trong gói .docx:
+      - Xử lý đúng `<w:tab/>`, `<w:br/>`, `<w:cr/>` thành khoảng trắng (không dính chữ).
+      - Bỏ qua nhánh `<mc:Fallback>` (tránh lặp 2 lần nội dung textbox) và `<w:del>` (văn bản đã xóa).
+      - Tách riêng các đoạn nằm trong textbox (`<w:txbxContent>`) và các ô bảng (`<w:tc>`).
+    """
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
-        return ""
-    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        return []
+
     paragraphs: List[str] = []
-    for p_el in root.iter(f"{ns}p"):
-        texts = [t_el.text for t_el in p_el.iter(f"{ns}t") if t_el.text]
-        line = normalize_whitespace("".join(texts))
-        if line:
-            paragraphs.append(line)
-    return "\n\n".join(paragraphs)
+
+    def _collect_para_text(p_el: ET.Element, nested_boxes: List[ET.Element]) -> str:
+        parts: List[str] = []
+
+        def _walk_inline(node: ET.Element) -> None:
+            tag = node.tag
+            if tag == _MC_FALLBACK or tag == f"{_W_NS}del":
+                return
+            if tag == f"{_W_NS}txbxContent":
+                nested_boxes.append(node)
+                return
+            if tag == f"{_W_NS}t" and node.text:
+                parts.append(node.text)
+                return
+            if tag in (f"{_W_NS}tab", f"{_W_NS}br", f"{_W_NS}cr"):
+                parts.append(" ")
+                return
+            for child in node:
+                _walk_inline(child)
+
+        for child in p_el:
+            _walk_inline(child)
+        return normalize_whitespace("".join(parts))
+
+    def _walk_container(container: ET.Element) -> None:
+        for child in container:
+            tag = child.tag
+            if tag == _MC_FALLBACK or tag == f"{_W_NS}del":
+                continue
+            # Bỏ qua footnote/endnote separator hệ thống của Word
+            if tag in (f"{_W_NS}footnote", f"{_W_NS}endnote"):
+                note_type = child.attrib.get(f"{_W_NS}type", "")
+                if note_type in ("separator", "continuationSeparator", "continuationNotice"):
+                    continue
+                _walk_container(child)
+                continue
+            if tag == f"{_W_NS}p":
+                nested_boxes: List[ET.Element] = []
+                line = _collect_para_text(child, nested_boxes)
+                if line:
+                    paragraphs.append(line)
+                for box in nested_boxes:
+                    _walk_container(box)
+                continue
+            if tag == f"{_W_NS}tbl":
+                # Mỗi hàng bảng nối các ô bằng khoảng trắng/dấu ngăn để không dính chữ giữa các ô
+                for tr in child.findall(f"./{_W_NS}tr"):
+                    row_cells: List[str] = []
+                    for tc in tr.findall(f"./{_W_NS}tc"):
+                        cell_paras: List[str] = []
+                        cell_boxes: List[ET.Element] = []
+                        for cp in tc.findall(f"./{_W_NS}p"):
+                            txt = _collect_para_text(cp, cell_boxes)
+                            if txt:
+                                cell_paras.append(txt)
+                        if cell_paras:
+                            row_cells.append(" ".join(cell_paras))
+                        for box in cell_boxes:
+                            _walk_container(box)
+                    if row_cells:
+                        paragraphs.append(" | ".join(row_cells))
+                continue
+            _walk_container(child)
+
+    _walk_container(root)
+    return paragraphs
+
+
+def _read_docx_text(docx_path: Path) -> str:
+    """
+    Đọc đầy đủ nội dung văn bản từ Microsoft Word (.docx) chỉ dùng thư viện chuẩn:
+      - Thân tài liệu (`word/document.xml`, gồm bảng & textbox)
+      - Chú thích cuối trang & cuối bài (`word/footnotes.xml`, `word/endnotes.xml`)
+      - Tiêu đề đầu trang (`word/header*.xml`, loại bỏ dòng quá ngắn/chỉ số trang)
+    """
+    try:
+        with zipfile.ZipFile(str(docx_path), "r") as zf:
+            names = set(zf.namelist())
+            parts: List[str] = []
+
+            # 1. Header (chỉ giữ đoạn mang nội dung thực, tránh số trang/tiêu đề lặp ngắn)
+            header_files = sorted(n for n in names if re.match(r"^word/header\d*\.xml$", n))
+            seen_headers = set()
+            for hf in header_files:
+                for hp in _extract_docx_xml_paragraphs(zf.read(hf)):
+                    if count_words(hp) >= 5 and hp not in seen_headers:
+                        seen_headers.add(hp)
+                        parts.append(hp)
+
+            # 2. Thân bài chính (đoạn văn, bảng, textbox)
+            if "word/document.xml" in names:
+                parts.extend(_extract_docx_xml_paragraphs(zf.read("word/document.xml")))
+
+            # 3. Footnotes & Endnotes
+            for extra in ("word/footnotes.xml", "word/endnotes.xml"):
+                if extra in names:
+                    parts.extend(_extract_docx_xml_paragraphs(zf.read(extra)))
+
+            return "\n\n".join(parts)
+    except Exception:
+        return ""
 
 
 def read_reference_file(ref_path: Path, min_words: int = 30) -> Tuple[str, List[Tuple[int, int]], List[Dict[str, Any]]]:

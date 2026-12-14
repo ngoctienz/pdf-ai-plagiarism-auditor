@@ -79,11 +79,14 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
             para.effective_word_count = count_words(text)
             para.confidence, para.confidence_reasons = text_confidence(text)
 
-    # Cửa sổ ngữ cảnh cho lớp neural:
-    # - Đoạn đã bị che trích dẫn hoàn toàn (< 10 từ hiệu dụng) giữ tách riêng để
-    #   KHÔNG mượn điểm từ đoạn kề bên.
-    # - Lớp 2 (Fast-DetectGPT) nhận `prefix_contexts` (đuôi đoạn trước làm ngữ cảnh
-    #   nhưng chỉ chấm token của chính đoạn văn đó -> tránh pha loãng nhãn AI/Người).
+    # Phân phạm vi chấm cho 2 lớp neural (rõ ràng, hạn chế pha loãng đoạn kề):
+    # - Đoạn đã bị che trích dẫn (< 10 từ hiệu dụng): giữ tách riêng, không mượn điểm kề.
+    # - Lớp 2 (Fast-DetectGPT): luôn chấm đúng token của CHÍNH ĐOẠN VĂN, chỉ mượn
+    #   đuôi đoạn trước làm tiền tố (`prefix_contexts`) khi đoạn < 90 từ hiệu dụng.
+    # - Lớp 1 (Binoculars, API chấm nguyên chuỗi): chấm riêng `own_text` cho mọi đoạn
+    #   >= 50 từ hiệu dụng; chỉ ghép ngữ cảnh kề khi đoạn quá ngắn (10..49 từ, vốn đã
+    #   gắn `confidence="low"` nên không thể lên cờ đỏ).
+    # - Shrinkage xác suất LUÔN dùng độ dài hiệu dụng thật của chính đoạn (`para.effective_word_count`).
     window_words: Dict[Tuple[int, int], int] = {}
     prefix_contexts: Dict[Tuple[int, int], Tuple[str, str]] = {}
     para_items: List[Tuple[ParagraphResult, str]] = []
@@ -109,21 +112,21 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
                 groups.append([para])
                 continue
 
-            # Đoạn đã đủ dài không ghép vào nhóm trước: tránh pha loãng tín
-            # hiệu khi trang trộn đoạn AI và đoạn người viết.
-            if current and current_words >= 80 and para.effective_word_count >= 80:
-                groups.append(current)
-                current, current_words = [], 0
+            # Đoạn >= 50 từ hiệu dụng chấm độc lập để không pha loãng AI/Người giữa các đoạn
+            if para.effective_word_count >= 50:
+                if current:
+                    groups.append(current)
+                    current, current_words = [], 0
+                groups.append([para])
+                continue
+
             current.append(para)
             current_words += para.effective_word_count
-            if current_words >= 170:
+            if current_words >= 120:
                 groups.append(current)
                 current, current_words = [], 0
         if current:
-            if groups and current_words < 80 and sum(pa.effective_word_count for pa in groups[-1]) >= 10:
-                groups[-1].extend(current)
-            else:
-                groups.append(current)
+            groups.append(current)
         for group in groups:
             window = " ".join(own_texts[(p.page_num, pa.para_index)] for pa in group).strip()
             window = window[: config.max_para_chars]
@@ -220,7 +223,9 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
                 para.fastdetect_raw_score,
                 para.stylometry_ai_prob,
                 config,
-                effective_words=window_words.get(k, para.effective_word_count),
+                # Luôn shrink theo độ dài hiệu dụng THẬT của chính đoạn văn,
+                # tránh đối xử đoạn 30 từ như đoạn 170 từ (quá tự tin).
+                effective_words=para.effective_word_count,
             )
             # Không đủ căn cứ (quá ngắn/nhiều số liệu) -> không gắn cờ đỏ.
             if para.confidence == "low" and para.ai_level == "high":

@@ -14,9 +14,18 @@ python benchmarks/benchmark.py --source iccsies --scorer stylometry \
 # Dữ liệu riêng (JSONL/CSV: text + label, 0 = người, 1 = AI)
 python benchmarks/benchmark.py --data my_data.jsonl --scorer stylometry
 
-# Điểm ensemble/neural đã chấm trên Colab, xuất JSONL có cột score (0-100)
-python benchmarks/benchmark.py --data scores.jsonl --scorer column:score
+# Chạy hiệu chuẩn thật các lớp neural trên Google Colab GPU và xuất điểm thô
+# (sẽ báo lỗi RuntimeError rõ ràng nếu thiếu PyTorch/Binoculars, không im lặng trả 0.5)
+python benchmarks/benchmark.py --source iccsies --scorer ensemble \
+    --dump-scores benchmarks/scores_iccsies_neural.jsonl \
+    --out benchmarks/results_iccsies_ensemble.json
+
+# Dùng lại file điểm thô đã xuất để đánh giá/hiệu chuẩn ngoại tuyến không cần GPU
+python benchmarks/benchmark.py --data benchmarks/scores_iccsies_neural.jsonl \
+    --scorer column:bino_prob_unshrunk
 ```
+
+Khi chạy `--scorer binoculars`, `--scorer fastdetect` hoặc `--scorer ensemble`, harness sẽ tự khớp và in ra `suggested_binoculars_calibration` / `suggested_fastdetect_calibration` (`midpoint`, `slope`) trên **tập hiệu chuẩn** riêng, đồng thời lưu toàn bộ điểm thô (`bino_raw`, `fastdetect_raw`, `stylometry_prob`, `ensemble_prob`) vào file `--dump-scores`.
 
 Harness báo cáo AUROC, ECE/Brier, AUROC theo độ dài văn bản, và các điểm vận
 hành: ngưỡng được chọn trên **tập hiệu chuẩn** theo FPR mục tiêu (1%/5%/10%)
@@ -45,6 +54,12 @@ phải độ chính xác của toàn hệ thống và không suy ra được cho
 
 `seed_dataset.jsonl` chỉ là 8 ví dụ tổng hợp để kiểm tra harness chạy được,
 không dùng để kết luận độ chính xác.
+
+### Minh bạch các ngưỡng chưa có số đo trên miền luận văn
+
+- **Binoculars (`midpoint=0.91, slope=18.0`)**, **Fast-DetectGPT (`midpoint=1.45, slope=1.8`)**, **trọng số Ensemble (`45/40/15`)**, và **soi cấp câu (`midpoint+0.35`)**: hiện vẫn là ngưỡng khởi tạo, cần chạy lệnh `--scorer ensemble --dump-scores ...` ở trên trên Colab GPU với dữ liệu tiếng Việt (và tốt nhất là dữ liệu luận văn có nhãn) để cập nhật bằng số đo thật.
+- **BGE-M3 (`0.85`)**, **TF-IDF (`0.35`)**, **Web Check (`55%`)**: chưa có tập chuẩn đạo văn luận văn tiếng Việt có nhãn để benchmark riêng; cần kiểm chứng trực tiếp trên các mẫu thực tế của cơ sở đào tạo.
+- **Stylometry logistic**: trích đặc trưng bằng tokenizer cố định (khớp 100% lúc huấn luyện) để tránh lệch phân phối giữa máy có và không có `pyvi`, nhưng trọng số hiện vẫn thuộc miền **tin tức** (ICCIES-2025).
 
 ## Quy tắc khi đổi ngưỡng/trọng số
 

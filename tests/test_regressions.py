@@ -50,8 +50,9 @@ def test_quoted_passage_scored_when_exclusion_off():
     page = _page([QUOTED, NORMAL])
     cfg = AuditConfig(pdf_path="x.pdf", mock_ai=True, exclude_quotes=False)
     run_ai_detectors([page], cfg)
-    # Điểm ensemble cao nhưng đoạn quá ngắn (độ tin cậy thấp) nên không gắn cờ đỏ.
-    assert page.paragraphs[0].ensemble_ai_prob >= 70
+    # Điểm ensemble được shrink trung thực theo độ dài thật của chính đoạn (32 từ)
+    # và độ tin cậy thấp nên chỉ ở mức trung bình, không gắn cờ đỏ.
+    assert page.paragraphs[0].ensemble_ai_prob >= 60
     assert page.paragraphs[0].confidence == "low"
     assert page.paragraphs[0].ai_level == "medium"
 
