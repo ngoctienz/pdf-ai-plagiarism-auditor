@@ -50,13 +50,14 @@ class AuditConfig:
     ai_medium_threshold: float = 55.0  # 55-74.9% HOẶC 1 lớp mạnh
 
     # Ngưỡng Đạo văn (4A CopyDetect + 4B BGE-M3)
-    plagiarism_para_pct_threshold: float = 12.0
-    plagiarism_min_span_chars: int = 35
+    plagiarism_para_pct_threshold: float = 15.0
+    plagiarism_min_span_chars: int = 50
     semantic_threshold: float = 0.85
+    tfidf_semantic_threshold: float = 0.35  # thang TF-IDF khác BGE-M3
 
     # Tối ưu hiệu năng & VRAM
     batch_size: int = 8
-    max_para_chars: int = 1500
+    max_para_chars: int = 2400
     fastdetect_max_tokens: int = 512
     device: str = "auto"
     skip_ai: bool = False
@@ -169,6 +170,9 @@ class ParagraphResult:
     model_votes: int = 0
     active_models: int = 0
     ai_level: str = "low"
+    confidence: str = "medium"  # high | medium | low (low = không đủ căn cứ gắn cờ đỏ)
+    confidence_reasons: List[str] = field(default_factory=list)
+    effective_word_count: int = 0
 
     # Lớp 4A: Copy nguyên văn (CopyDetect)
     plagiarism_pct: float = 0.0
@@ -214,6 +218,7 @@ class PageResult:
     model_votes: int = 0
     active_models: int = 0
     ai_level: str = "low"
+    confidence: str = "medium"
 
     # Đạo văn 3 tầng cấp trang
     plagiarism_pct: float = 0.0
@@ -259,3 +264,4 @@ class AuditSummary:
     high_ai_pages: int
     medium_ai_pages: int
     active_ai_models: List[str] = field(default_factory=list)
+    low_confidence_paragraphs: int = 0

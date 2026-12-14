@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import List, Optional, Sequence, Tuple
 
 from .constants import (
@@ -17,11 +18,29 @@ from .constants import (
 )
 
 
-def normalize_whitespace(text: str) -> str:
-    """Chuẩn hóa khoảng trắng, loại bỏ ký tự ngắt dòng mềm và nối từ gãy dòng."""
+_LIGATURES = {"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st"}
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff\u00ad"), None)
+
+
+def normalize_unicode(text: str) -> str:
+    """Chuẩn hóa Unicode: NFC (dấu tiếng Việt tổ hợp -> dựng sẵn), ligature, zero-width.
+
+    PDF tiếng Việt thường chứa dấu dạng tổ hợp (NFD); nếu không chuẩn hóa,
+    việc khớp cụm từ, tách từ và đối chiếu đạo văn đều lệch.
+    """
     if not text:
         return ""
-    text = text.replace("\u00ad", "").replace("\r\n", "\n").replace("\r", "\n")
+    text = unicodedata.normalize("NFC", text.translate(_ZERO_WIDTH))
+    for lig, rep in _LIGATURES.items():
+        text = text.replace(lig, rep)
+    return text.replace("\u00a0", " ")
+
+
+def normalize_whitespace(text: str) -> str:
+    """Chuẩn hóa Unicode/khoảng trắng, bỏ ký tự ngắt dòng mềm và nối từ gãy dòng."""
+    if not text:
+        return ""
+    text = normalize_unicode(text).replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"-\n(?=[a-zà-ỹ])", "", text)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -53,16 +72,48 @@ def mask_quoted_segments_same_len(text: str) -> Tuple[str, int]:
     return masked, count
 
 
+_CITATION_RE = re.compile(
+    r"\[\d+(?:\s*[-,;]\s*\d+)*\]"                      # [1], [1, 2], [3-5]
+    r"|https?://\S+|www\.\S+|\b10\.\d{4,9}/\S+"      # URL / DOI
+)
+
+
 def analysis_text(text: str, exclude_quotes: bool = True) -> str:
-    """Văn bản dùng để chấm điểm: che trích dẫn ngoặc kép nếu được bật.
+    """Văn bản dùng để chấm điểm: chuẩn hóa Unicode, che trích dẫn & tham chiếu.
 
     Mọi lớp phân tích (AI, ngữ nghĩa, nguyên văn, web) phải dùng hàm này
-    để tùy chọn loại trừ trích dẫn có hiệu lực nhất quán. Văn bản gốc vẫn
-    được giữ nguyên cho hiển thị/tô màu.
+    để tùy chọn loại trừ trích dẫn có hiệu lực nhất quán. Che bằng khoảng
+    trắng cùng độ dài để không lệch offset. Văn bản gốc vẫn được giữ
+    nguyên cho hiển thị/tô màu.
     """
-    if not exclude_quotes:
-        return text
-    return mask_quoted_segments_same_len(text)[0]
+    text = normalize_unicode(text)
+    if exclude_quotes:
+        text = mask_quoted_segments_same_len(text)[0]
+    return _CITATION_RE.sub(lambda m: " " * (m.end() - m.start()), text)
+
+
+def text_confidence(text: str) -> Tuple[str, List[str]]:
+    """Độ tin cậy của điểm AI theo lượng văn bản thực tế còn lại sau khi che.
+
+    Văn quá ngắn, nhiều số/ký hiệu (bảng, công thức, code) thì detector
+    không đủ căn cứ: trả 'low' để tầng trên hạ mức cảnh báo (abstain).
+    """
+    words = count_words(text)
+    reasons: List[str] = []
+    if words < 60:
+        reasons.append(f"chỉ {words} từ hiệu dụng")
+    compact = re.sub(r"\s+", "", text)
+    if compact:
+        digit_ratio = sum(c.isdigit() for c in compact) / len(compact)
+        if digit_ratio > 0.12:
+            reasons.append("nhiều số liệu/công thức")
+        if alpha_ratio(text) < 0.55:
+            reasons.append("nhiều ký hiệu phi văn bản")
+    if reasons:
+        return "low", reasons
+    if words < 120:
+        return "medium", [f"{words} từ hiệu dụng"]
+    return "high", []
 
 
 def is_caption_block(text: str) -> bool:

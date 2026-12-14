@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pdf-ai-plagiarism-auditor"
-version = "3.0.1"
+version = "3.1.0"
 description = "Công cụ hỗ trợ sàng lọc AI & đạo văn tiếng Việt cho tài liệu PDF (tối ưu Google Colab T4 GPU; kết quả mang tính tham khảo)"
 readme = "README.md"
 license = { file = "LICENSE" }

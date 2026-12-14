@@ -44,7 +44,8 @@ def compute_fast_detect_gpt_windowed(logits: Any, labels: Any, window_tokens: in
 
     if seq_len <= window_tokens:
         raw_d = float((ll.sum() - mu.sum()) / torch.clamp(var.sum(), min=1e-8).sqrt())
-        norm_d = raw_d * math.sqrt(window_tokens / max(24.0, float(seq_len)))
+        # Chuẩn hóa mềm (sàn 48 token) để văn/câu ngắn không bị khuếch đại nhiễu.
+        norm_d = raw_d * math.sqrt(window_tokens / max(48.0, float(seq_len)))
         return round(norm_d, 4) if math.isfinite(norm_d) else 0.0
 
     stride = max(32, int(window_tokens * 0.75))
@@ -140,6 +141,7 @@ def run_fast_detect_and_sentence_layer(
     import torch
 
     scores: Dict[Tuple[int, int], float] = {}
+    _cache: Dict[str, float] = {}
     model, tokenizer, model_used = None, None, "unavailable"
     try:
         model, tokenizer, model_used = load_fastdetect_model(device_str)
@@ -150,6 +152,9 @@ def run_fast_detect_and_sentence_layer(
                 para_items, desc=f"Lớp 2 [Fast-DetectGPT: {model_used.split('/')[-1]}]", unit="đoạn"
             ):
                 key = (para.page_num, para.para_index)
+                if text in _cache:
+                    scores[key] = _cache[text]
+                    continue
                 enc = tokenizer(text, return_tensors="pt", truncation=True, max_length=config.fastdetect_max_tokens)
                 input_ids = enc["input_ids"].to(model_device)
                 if input_ids.shape[1] < 8:
@@ -170,6 +175,7 @@ def run_fast_detect_and_sentence_layer(
                         )
                     else:
                         raise
+                _cache[text] = scores[key]
 
             # Soi chi tiết cấp Câu (Sentence-level) cho các đoạn có khả năng AI >= 55%
             if config.enable_sentence_drilldown:
@@ -187,7 +193,7 @@ def run_fast_detect_and_sentence_layer(
                 if suspect_paras:
                     for para in tqdm(suspect_paras, desc="Soi chi tiết cấp Câu (đoạn nghi AI)", unit="đoạn"):
                         scan = analysis_text(para.text, config.exclude_quotes)
-                        sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(scan) if count_words(s) >= 8]
+                        sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(scan) if count_words(s) >= 12]
                         scored_sents: List[SentenceScore] = []
                         for s in sents:
                             enc_s = tokenizer(s, return_tensors="pt", truncation=True, max_length=192)
@@ -196,10 +202,11 @@ def run_fast_detect_and_sentence_layer(
                                 continue
                             out_s = model(input_ids=s_ids, use_cache=False)
                             d_s = compute_fast_detect_gpt_windowed(out_s.logits[:, :-1, :], s_ids[:, 1:], 128)
-                            p_s = fastdetect_score_to_prob(d_s, config.fastdetect_midpoint, config.fastdetect_slope)
+                            # Câu đơn lẻ rất nhiễu: dùng midpoint cao hơn cấp đoạn.
+                            p_s = fastdetect_score_to_prob(d_s, config.fastdetect_midpoint + 0.35, config.fastdetect_slope)
                             if any(c in s.lower() for c in VN_AI_CLICHES):
-                                p_s = min(99.0, round(p_s + 8.0, 1))
-                            if p_s >= 60.0:
+                                p_s = min(99.0, round(p_s + 4.0, 1))
+                            if p_s >= 65.0:
                                 scored_sents.append(SentenceScore(text=s, ai_prob=p_s))
                         scored_sents.sort(key=lambda x: x.ai_prob, reverse=True)
                         para.flagged_sentences = scored_sents[:3]

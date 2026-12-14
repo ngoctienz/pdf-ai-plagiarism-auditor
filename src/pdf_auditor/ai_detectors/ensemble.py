@@ -11,7 +11,7 @@ from tqdm import tqdm
 from ..constants import SENTENCE_SPLIT_RE, VN_AI_CLICHES
 from ..models import AuditConfig, PageResult, ParagraphResult, SentenceScore
 from ..runtime import cleanup_vram, ensure_safe_hf_cache, resolve_device
-from ..text_utils import analysis_text, count_words
+from ..text_utils import analysis_text, count_words, text_confidence
 from .binoculars_layer import run_binoculars_layer
 from .calibration import compute_ensemble_metrics
 from .fastdetect_layer import run_fast_detect_and_sentence_layer
@@ -70,12 +70,47 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
     if not valid_pages:
         return [], "skipped"
 
-    # Che trích dẫn ngoặc kép (nếu bật) trước khi chấm AI ở cả 3 lớp.
-    para_items: List[Tuple[ParagraphResult, str]] = [
-        (para, analysis_text(para.text, config.exclude_quotes)[: config.max_para_chars])
-        for p in valid_pages
-        for para in p.paragraphs
-    ]
+    # Che trích dẫn/tham chiếu (nếu bật) trước khi chấm AI ở cả 3 lớp.
+    own_texts: Dict[Tuple[int, int], str] = {}
+    for p in valid_pages:
+        for para in p.paragraphs:
+            text = analysis_text(para.text, config.exclude_quotes)
+            own_texts[(p.page_num, para.para_index)] = text
+            para.effective_word_count = count_words(text)
+            para.confidence, para.confidence_reasons = text_confidence(text)
+
+    # Cửa sổ ngữ cảnh cho lớp neural: detector zero-shot cần ~150-300 từ mới
+    # ổn định; đoạn ngắn được ghép với đoạn kề cùng trang (mục tiêu 170 từ)
+    # thay vì chấm riêng lẻ 40 từ đầy nhiễu. Stylometry vẫn chấm theo đoạn.
+    window_words: Dict[Tuple[int, int], int] = {}
+    para_items: List[Tuple[ParagraphResult, str]] = []
+    for p in valid_pages:
+        groups: List[List[ParagraphResult]] = []
+        current: List[ParagraphResult] = []
+        current_words = 0
+        for para in p.paragraphs:
+            # Đoạn đã đủ dài không ghép vào nhóm trước: tránh pha loãng tín
+            # hiệu khi trang trộn đoạn AI và đoạn người viết.
+            if current and current_words >= 80 and para.effective_word_count >= 80:
+                groups.append(current)
+                current, current_words = [], 0
+            current.append(para)
+            current_words += para.effective_word_count
+            if current_words >= 170:
+                groups.append(current)
+                current, current_words = [], 0
+        if current:
+            if groups and current_words < 80:
+                groups[-1].extend(current)
+            else:
+                groups.append(current)
+        for group in groups:
+            window = " ".join(own_texts[(p.page_num, pa.para_index)] for pa in group)
+            window = window[: config.max_para_chars]
+            w_words = count_words(window)
+            for pa in group:
+                window_words[(p.page_num, pa.para_index)] = w_words
+                para_items.append((pa, window))
     print(f"\n🔍 Chấm điểm AI 3 lớp tiếng Việt trên {len(para_items)} đoạn văn ({len(valid_pages)} trang hợp lệ)...")
 
     active_models: List[str] = []
@@ -130,8 +165,14 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
     # Lớp 3: Stylometry tiếng Việt (0 GB VRAM)
     tokenize_fn, stylo_label = get_vietnamese_tokenizer()
     stylo_scores: Dict[Tuple[int, int], Tuple[float, float, float, int, List[str]]] = {}
-    for para, text in tqdm(para_items, desc=f"Lớp 3 [{stylo_label}]", unit="đoạn"):
-        stylo_scores[(para.page_num, para.para_index)] = compute_stylometry_vn(text, tokenize_fn)
+    for para, window in tqdm(para_items, desc=f"Lớp 3 [{stylo_label}]", unit="đoạn"):
+        own = own_texts[(para.page_num, para.para_index)]
+        sp, sb, st, sc_hits, cliches = compute_stylometry_vn(own, tokenize_fn)
+        if para.effective_word_count < 90 <= window_words[(para.page_num, para.para_index)]:
+            # Đoạn ngắn: lấy điểm văn phong theo cửa sổ (đủ dài cho mô hình
+            # hiệu chuẩn), nhưng cụm AI/gợi ý vẫn theo chính đoạn văn.
+            sp = compute_stylometry_vn(window, tokenize_fn)[0]
+        stylo_scores[(para.page_num, para.para_index)] = (sp, sb, st, sc_hits, cliches)
     active_models.append(stylo_label)
 
     # Gán điểm đoạn văn + tổng hợp có trọng số lên cấp Trang
@@ -155,8 +196,15 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
                 para.active_models,
                 para.ai_level,
             ) = compute_ensemble_metrics(
-                para.bino_raw_score, para.fastdetect_raw_score, para.stylometry_ai_prob, config
+                para.bino_raw_score,
+                para.fastdetect_raw_score,
+                para.stylometry_ai_prob,
+                config,
+                effective_words=window_words.get(k, para.effective_word_count),
             )
+            # Không đủ căn cứ (quá ngắn/nhiều số liệu) -> không gắn cờ đỏ.
+            if para.confidence == "low" and para.ai_level == "high":
+                para.ai_level = "medium"
             para.edit_suggestions = build_edit_suggestions(para)
 
         p.bino_raw_score = _weighted_avg([(pa.bino_raw_score, pa.word_count) for pa in p.paragraphs], 4)
@@ -173,6 +221,19 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
             p.model_votes,
             p.active_models,
             p.ai_level,
-        ) = compute_ensemble_metrics(p.bino_raw_score, p.fastdetect_raw_score, p.stylometry_ai_prob, config)
+        ) = compute_ensemble_metrics(
+            p.bino_raw_score,
+            p.fastdetect_raw_score,
+            p.stylometry_ai_prob,
+            config,
+            effective_words=sum(pa.effective_word_count for pa in p.paragraphs),
+        )
+        confidences = [pa.confidence for pa in p.paragraphs]
+        p.confidence = (
+            "low" if confidences and all(c == "low" for c in confidences)
+            else "high" if "high" in confidences else "medium"
+        )
+        if p.confidence == "low" and p.ai_level == "high":
+            p.ai_level = "medium"
 
     return active_models, fd_model_used

@@ -1,4 +1,4 @@
-# PDF AI & Plagiarism Auditor (v3.0.1)
+# PDF AI & Plagiarism Auditor (v3.1.0)
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ngoctienz/pdf-ai-plagiarism-auditor/blob/main/notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -7,7 +7,7 @@
 
 Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đạo văn 3 tầng chuyên biệt tiếng Việt** cho tài liệu PDF — tối ưu chạy trên **Google Colab GPU T4 15GB** (mục tiêu đỉnh VRAM `< 7GB`) cũng như máy cục bộ qua CLI hoặc Python API.
 
-> ⚠️ **Lưu ý quan trọng:** Điểm AI là chỉ số heuristic **chưa được hiệu chuẩn** trên tập dữ liệu tiếng Việt có nhãn (chưa có benchmark accuracy/dương tính giả). Kết quả chỉ để sàng lọc và ưu tiên rà soát thủ công, **không phải bằng chứng** gian lận học thuật. Văn người viết trang trọng/văn dịch/văn kỹ thuật có thể bị gắn cờ nhầm; văn AI đã chỉnh sửa có thể lọt lưới.
+> ⚠️ **Lưu ý quan trọng:** Kết quả chỉ để sàng lọc và ưu tiên rà soát thủ công, **không phải bằng chứng** gian lận học thuật. Lớp văn phong đã được hiệu chuẩn/đo trên dữ liệu tin tức tiếng Việt có nhãn (xem mục Độ chính xác), nhưng toàn hệ thống chưa có benchmark trên luận văn; văn người viết trang trọng/văn dịch/văn kỹ thuật vẫn có thể bị gắn cờ nhầm, và văn AI đã chỉnh sửa có thể lọt lưới.
 
 ---
 
@@ -200,3 +200,24 @@ Bộ test hiện tại kiểm chứng logic loại trừ trích dẫn, ensemble,
 
 - Mọi đóng góp (PR, báo lỗi, đề xuất cải tiến) đều được hoan nghênh — xem chi tiết tại [CONTRIBUTING.md](CONTRIBUTING.md).
 - Dự án được phát hành theo giấy phép **MIT License** — xem chi tiết tại [LICENSE](LICENSE).
+
+## Độ chính xác & benchmark
+
+Các cơ chế giảm sai số trong v3.1.0:
+
+- **Chuẩn hóa Unicode NFC** (dấu tiếng Việt dạng tổ hợp trong PDF), ligature và ký tự zero-width trước mọi lớp chấm; che trích dẫn, tham chiếu `[1]`, URL/DOI.
+- **Cửa sổ ngữ cảnh ~170 từ** cho lớp neural: đoạn ngắn được ghép đoạn kề cùng trang thay vì chấm riêng lẻ đầy nhiễu; xác suất neural được kéo về trung tính khi văn ngắn (hiệu chuẩn theo độ dài).
+- **Độ tin cậy/abstain:** đoạn quá ngắn hoặc nhiều số liệu/công thức bị đánh dấu độ tin cậy thấp và không gắn cờ đỏ.
+- **Stylometry hiệu chuẩn trên dữ liệu thật:** mô hình logistic (đặc trưng văn phong, không dùng độ dài) huấn luyện trên mẫu phân tầng của ICCIES-2025, trộn theo độ dài văn bản với heuristic cũ.
+- **Đạo văn:** chunk tham chiếu/đích dạng cửa sổ chồng lấp ~100 từ, ngưỡng riêng cho TF-IDF dự phòng, đối chiếu nguyên văn bỏ qua khác biệt dấu câu, độ khớp web tính theo chuỗi từ liên tiếp.
+
+Số đo hiện có (riêng lớp stylometry, miền tin tức, mẫu ICCIES-2025 gồm 500 bài 200–400 từ **khác** mẫu huấn luyện): **AUROC 0,907**; tại ngưỡng 65, bắt được 61,6% bài AI với 2,4% bài người bị gắn cờ nhầm. Đây không phải độ chính xác toàn hệ thống và không suy ra cho luận văn.
+
+Chạy lại benchmark hoặc đo trên dữ liệu của bạn:
+
+```bash
+python benchmarks/benchmark.py --source iccsies --scorer stylometry
+python benchmarks/benchmark.py --data my_data.jsonl --scorer stylometry
+```
+
+Chi tiết nguồn dữ liệu và quy tắc đổi ngưỡng: [benchmarks/README.md](benchmarks/README.md).

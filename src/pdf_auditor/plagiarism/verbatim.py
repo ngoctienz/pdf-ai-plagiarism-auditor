@@ -65,22 +65,37 @@ def read_reference_file(ref_path: Path, min_words: int = 30) -> Tuple[str, List[
     ref_chunks: List[Dict[str, Any]] = []
 
     def _split_chunks(raw_txt: str, label: str) -> None:
+        # Cửa sổ ~100 từ chồng lấp 35 từ: khớp kích thước đoạn đích, tránh
+        # pha loãng cosine khi đoạn tham chiếu quá dài.
         buf, buf_w = [], 0
+
+        def _emit(text: str) -> None:
+            words = text.split()
+            if len(words) <= 140:
+                ref_chunks.append({"label": label, "text": text[:1800]})
+                return
+            for start in range(0, len(words), 65):
+                window = " ".join(words[start : start + 100])
+                if count_words(window) >= 30:
+                    ref_chunks.append({"label": label, "text": window})
+                if start + 100 >= len(words):
+                    break
+
         for rp in [p.strip() for p in re.split(r"\n\s*\n", raw_txt) if p.strip()]:
             norm = normalize_whitespace(rp)
             w = count_words(norm)
             if w == 0:
                 continue
             if w >= min_words and not buf:
-                ref_chunks.append({"label": label, "text": norm[:1800]})
+                _emit(norm)
             else:
                 buf.append(norm)
                 buf_w += w
                 if buf_w >= min_words:
-                    ref_chunks.append({"label": label, "text": " ".join(buf)[:1800]})
+                    _emit(" ".join(buf))
                     buf, buf_w = [], 0
         if buf and buf_w >= max(15, min_words // 2):
-            ref_chunks.append({"label": label, "text": " ".join(buf)[:1800]})
+            _emit(" ".join(buf))
 
     if ext == ".txt":
         raw = ref_path.read_text(encoding="utf-8", errors="ignore")
@@ -123,9 +138,14 @@ def winnowing_fallback_compare(
     """Thuật toán đối chiếu chuỗi k-gram dự phòng khi môi trường chưa cài `copydetect`."""
 
     def norm_with_map(s: str) -> Tuple[str, List[int]]:
+        # Chuẩn hóa Unicode + coi dấu câu như khoảng trắng: sao chép rồi sửa
+        # dấu câu/xuống dòng vẫn khớp, offset vẫn ánh xạ về văn bản gốc.
+        from ..text_utils import normalize_unicode
+
+        s = normalize_unicode(s)
         nc, imap, prev_sp = [], [], False
         for i, ch in enumerate(s):
-            if ch.isspace():
+            if ch.isspace() or not (ch.isalnum() or ch == "_"):
                 if not prev_sp and nc:
                     nc.append(" ")
                     imap.append(i)
@@ -175,7 +195,13 @@ def winnowing_fallback_compare(
 
 
 def _safe_lower(s: str) -> str:
-    return "".join(c.lower() if len(c.lower()) == 1 else c for c in s)
+    from ..text_utils import normalize_unicode
+
+    s = normalize_unicode(s)
+    return "".join(
+        (c.lower() if len(c.lower()) == 1 else c) if (c.isalnum() or c in " _") else " "
+        for c in s
+    )
 
 
 def run_verbatim_plagiarism_layer(
@@ -339,7 +365,7 @@ def run_verbatim_plagiarism_layer(
                 para.plagiarism_pct = round(min(100.0, m_len / max(1, len(para.text)) * 100.0), 1)
                 para.is_plagiarized = (
                     para.plagiarism_pct >= config.plagiarism_para_pct_threshold
-                    or max(e - s for s, e in merged) >= max(60, config.noise_t * 2)
+                    or max(e - s for s, e in merged) >= max(90, config.noise_t * 3)
                 )
 
         page_obj.plagiarism_pct = round(min(100.0, matched_chars / max(1, total_chars) * 100.0), 1)

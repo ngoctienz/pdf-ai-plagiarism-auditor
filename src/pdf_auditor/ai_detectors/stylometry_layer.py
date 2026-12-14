@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Callable, List, Tuple
 
@@ -94,11 +95,53 @@ def compute_stylometry_vn(text: str, vi_tokenize_fn: Any) -> Tuple[float, float,
     cliche_per_100w = (weighted_hits / max(1, count_words(text))) * 100.0
     cliche_ai = max(5.0, min(100.0, 5.0 + cliche_per_100w * 18.0))
 
-    stylo_prob = 0.35 * burst_ai + 0.25 * ttr_ai + 0.40 * cliche_ai
+    heuristic = 0.35 * burst_ai + 0.25 * ttr_ai + 0.40 * cliche_ai
     # Đoạn quá ít câu: burstiness/TTR thiếu tin cậy, kéo điểm về vùng trung tính.
     if len(sent_lengths) < 3:
-        stylo_prob = 0.5 * stylo_prob + 0.5 * 45.0
+        heuristic = 0.5 * heuristic + 0.5 * 45.0
+
+    # Trộn với mô hình logistic hiệu chuẩn trên dữ liệu thật (văn dài).
+    # Đo trên mẫu phân tầng 500 bài ICCIES-2025 (250 người / 250 AI, 200-400 từ):
+    # AUROC kiểm chứng chéo 0,91 cho mô hình đặc trưng; thang heuristic cũ
+    # gần như không bao giờ chạm ngưỡng vote ở văn dài (trung bình người 12,5 /
+    # AI 26,0). Mô hình chỉ đáng tin khi đủ dài nên trọng số tăng theo số từ
+    # và đặc trưng được chặn ngoại lai để tránh lệch miền (văn học thuật ngắn).
+    words_total = count_words(text)
+    if words_total < 90:
+        stylo_prob = heuristic
+    else:
+        cv_val = (std_l / max(1.0, float(np.mean(sent_lengths)))) if len(sent_lengths) >= 2 else 0.35
+        bigrams = list(zip(words_vi, words_vi[1:]))
+        rep_bigram = 1.0 - len(set(bigrams)) / max(1, len(bigrams))
+        feats = [
+            cv_val,
+            cliche_per_100w,
+            ttr_val,
+            len(re.findall(r"\d+", text)) / max(1, words_total) * 100.0,
+            rep_bigram,
+            len(re.findall(r"[,;:]", text)) / max(1, words_total) * 100.0,
+        ]
+        logistic = _logistic_stylo_prob(feats)
+        w_log = min(0.75, (words_total - 90) / 130.0 * 0.75)
+        stylo_prob = (1.0 - w_log) * heuristic + w_log * logistic
     return round(stylo_prob, 1), round(std_l, 2), round(ttr_val, 3), cliche_hits, matched_cliches
+
+
+# Hệ số logistic huấn luyện trên mẫu phân tầng ICCIES-2025-DetectAI/
+# vietnamese_news_human_ai (CC BY 4.0), đặc trưng:
+# [cv độ dài câu, cụm AI/100 từ, MATTR, số/100 từ, lặp bigram, dấu câu/100 từ].
+# Không dùng độ dài văn bản làm đặc trưng (tránh học vẹt tương quan độ dài).
+_LOGI_MU = (0.404587, 0.168112, 0.882468, 2.054786, 0.125098, 5.818984)
+_LOGI_SD = (0.167711, 0.216792, 0.043465, 2.389164, 0.059919, 2.11217)
+_LOGI_W = (0.07767, -1.025339, 1.402121, 0.648117, -0.376722, 0.195538, 0.042336)
+
+
+def _logistic_stylo_prob(feats: List[float]) -> float:
+    z = _LOGI_W[0]
+    for i, x in enumerate(feats):
+        clipped = min(max(x, _LOGI_MU[i] - 3 * _LOGI_SD[i]), _LOGI_MU[i] + 3 * _LOGI_SD[i])
+        z += _LOGI_W[i + 1] * (clipped - _LOGI_MU[i]) / _LOGI_SD[i]
+    return 100.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
 
 def build_edit_suggestions(para: ParagraphResult) -> List[str]:

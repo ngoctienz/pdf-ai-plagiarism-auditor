@@ -13,7 +13,7 @@ import numpy as np
 from ..constants import MODEL_EMBEDDING_SEMANTIC
 from ..models import AuditConfig, PageResult, SemanticMatch
 from ..runtime import cleanup_vram, ensure_safe_hf_cache, purge_hf_model_cache, resolve_device
-from ..text_utils import analysis_text
+from ..text_utils import analysis_text, count_words
 
 
 def tfidf_fallback_embeddings(texts: List[str]) -> np.ndarray:
@@ -24,6 +24,9 @@ def tfidf_fallback_embeddings(texts: List[str]) -> np.ndarray:
         low = re.sub(r"[^\w\sà-ỹ]", " ", txt.lower())
         words = [w for w in low.split() if len(w) >= 2]
         toks = words + [f"{words[i]}_{words[i + 1]}" for i in range(len(words) - 1)]
+        # N-gram ký tự giúp bắt biến thể từ/cụm gần nghĩa ở mức hình thái.
+        joined = " ".join(words)
+        toks += ["#" + joined[i : i + 4] for i in range(max(0, len(joined) - 3))]
         docs_tokens.append(toks)
         for t in set(toks):
             df[t] += 1
@@ -54,7 +57,23 @@ def run_semantic_bge_layer(
     if not all_paras or (mode == "self" and len(valid_pages) < 2) or (mode == "external" and not ref_chunks):
         return "skipped"
 
-    target_texts = [analysis_text(pa.text, config.exclude_quotes)[:2500] for pa in all_paras]
+    # Đoạn dài được chia cửa sổ ~110 từ chồng lấp để đoạn paraphrase cục bộ
+    # không bị pha loãng trong embedding của cả đoạn.
+    target_windows: List[Tuple[int, str]] = []  # (chỉ số đoạn, văn bản cửa sổ)
+    for idx, pa in enumerate(all_paras):
+        text = analysis_text(pa.text, config.exclude_quotes)
+        words = text.split()
+        if len(words) <= 140:
+            target_windows.append((idx, text[:2500]))
+        else:
+            step = 75
+            for start in range(0, len(words), step):
+                window = " ".join(words[start : start + 110])
+                if count_words(window) >= 30:
+                    target_windows.append((idx, window))
+                if start + 110 >= len(words):
+                    break
+    target_texts = [w for _, w in target_windows]
     ref_texts = [rc["text"] for rc in ref_chunks] if mode == "external" else []
     target_embs, ref_embs = None, None
     engine_used = MODEL_EMBEDDING_SEMANTIC
@@ -126,28 +145,46 @@ def run_semantic_bge_layer(
     if target_embs is None or ref_embs is None or ref_embs.shape[0] == 0:
         return engine_used
 
-    threshold = config.semantic_threshold
+    # TF-IDF và BGE-M3 khác thang cosine: ngưỡng riêng cho dự phòng.
+    threshold = (
+        config.tfidf_semantic_threshold
+        if engine_used.startswith("tfidf")
+        else config.semantic_threshold
+    )
 
     # Tính tương đồng theo khối hàng để tránh ma trận N x M khổng lồ trong RAM.
     def _sim_rows(start: int, stop: int) -> np.ndarray:
         return np.matmul(target_embs[start:stop], ref_embs.T)
 
+    # Gộp điểm cửa sổ về cấp đoạn: lấy max theo từng cột tham chiếu.
+    n_ref = ref_embs.shape[0]
+    para_rows: Dict[int, np.ndarray] = {}
     chunk = 256
-    sim_block = _sim_rows(0, min(chunk, len(all_paras)))
+    for start in range(0, len(target_windows), chunk):
+        block = _sim_rows(start, min(start + chunk, len(target_windows)))
+        for r in range(block.shape[0]):
+            para_idx = target_windows[start + r][0]
+            if para_idx in para_rows:
+                para_rows[para_idx] = np.maximum(para_rows[para_idx], block[r])
+            else:
+                para_rows[para_idx] = block[r].copy()
     for i, para in enumerate(all_paras):
-        if i > 0 and i % chunk == 0:
-            sim_block = _sim_rows(i, min(i + chunk, len(all_paras)))
-        row = sim_block[i % chunk]
+        row = para_rows.get(i, np.zeros(n_ref, dtype=np.float32))
         candidates: List[Tuple[float, str, str]] = []
         if mode == "self":
-            for j, other in enumerate(all_paras):
+            best_by_para: Dict[int, float] = {}
+            for j, (other_idx, _w) in enumerate(target_windows):
+                other = all_paras[other_idx]
                 if other.page_num == para.page_num:
                     continue
                 sim = float(row[j])
+                if sim > best_by_para.get(other_idx, -1.0):
+                    best_by_para[other_idx] = sim
+            for other_idx, sim in best_by_para.items():
                 if sim >= threshold:
+                    other = all_paras[other_idx]
                     candidates.append((sim, f"Trang PDF {other.page_num} (Trùng ý nội bộ)", other.text[:180]))
-            other_sims = [float(row[j]) for j, o in enumerate(all_paras) if o.page_num != para.page_num]
-            max_sim = max(other_sims, default=0.0)
+            max_sim = max(best_by_para.values(), default=0.0)
         else:
             max_sim = float(np.max(row)) if row.size > 0 else 0.0
             for j in np.where(row >= threshold)[0]:

@@ -81,10 +81,17 @@ def run_binoculars_layer(
                 torch.cuda.empty_cache()
 
         with torch.inference_mode():
+            _cache: Dict[str, float] = {}
             for idx_i, (para, text) in enumerate(
                 tqdm(para_items, desc="Lớp 1 [Binoculars Qwen2.5-1.5B]", unit="đoạn")
             ):
                 key = (para.page_num, para.para_index)
+                if text in _cache:
+                    bino_scores[key] = _cache[text]
+                    bino_probs_map[key] = binoculars_score_to_prob(
+                        bino_scores[key], config.bino_midpoint, config.bino_slope
+                    )
+                    continue
                 try:
                     sc = bino.compute_score(text)
                     if isinstance(sc, (list, tuple, np.ndarray)):
@@ -99,6 +106,7 @@ def run_binoculars_layer(
                         bino_scores[key] = round(float(sc), 4)
                     else:
                         raise
+                _cache[text] = bino_scores[key]
                 bino_probs_map[key] = binoculars_score_to_prob(
                     bino_scores[key], config.bino_midpoint, config.bino_slope
                 )

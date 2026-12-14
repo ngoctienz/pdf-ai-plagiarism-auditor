@@ -34,7 +34,7 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     rep_csv = str(out_dir / f"{stem}_report.csv")
 
     print("=" * 78)
-    print("🚀 CÔNG CỤ SÀNG LỌC AI & ĐẠO VĂN TIẾNG VIỆT v3.0.1 (KẾT QUẢ THAM KHẢO)")
+    print("🚀 CÔNG CỤ SÀNG LỌC AI & ĐẠO VĂN TIẾNG VIỆT v3.1.0 (KẾT QUẢ THAM KHẢO)")
     print("=" * 78)
     print(f"📄 File đầu vào   : {pdf_path.resolve()}")
     print(f"📁 Thư mục nguồn  : {config.ref_dir if config.ref_dir else '(Trống -> Nội bộ)'}")
@@ -76,7 +76,7 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     generate_csv_report(pages, rep_csv)
 
     print("\n" + "=" * 78)
-    print("🎉 HOÀN TẤT SÀNG LỌC BÁO CÁO v3.0.1!")
+    print("🎉 HOÀN TẤT SÀNG LỌC BÁO CÁO v3.1.0!")
     print("=" * 78)
     print(
         f"• Trang hợp lệ / Tổng trang    : {summary.valid_pages_count} / {summary.total_pdf_pages} "

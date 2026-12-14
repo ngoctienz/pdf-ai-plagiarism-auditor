@@ -28,7 +28,16 @@ def build_audit_summary(
     tot_w = sum(pa.word_count for pa in all_paras)
 
     if tot_w > 0:
-        overall_ai = round(sum(pa.ensemble_ai_prob * pa.word_count for pa in all_paras) / tot_w, 1)
+        # Điểm AI tổng: trọng số theo từ hiệu dụng, đoạn độ tin cậy thấp giảm nửa trọng số.
+        ai_weights = [
+            (pa.effective_word_count or pa.word_count) * (0.5 if pa.confidence == "low" else 1.0)
+            for pa in all_paras
+        ]
+        overall_ai = round(
+            sum(pa.ensemble_ai_prob * w for pa, w in zip(all_paras, ai_weights))
+            / max(1.0, sum(ai_weights)),
+            1,
+        )
         overall_plag = round(sum(pa.plagiarism_pct * pa.word_count for pa in all_paras) / tot_w, 1)
         overall_para = round(sum(pa.word_count for pa in all_paras if pa.is_paraphrased) / tot_w * 100.0, 1)
         overall_web = round(sum(pa.word_count for pa in all_paras if pa.is_web_plagiarized) / tot_w * 100.0, 1)
@@ -78,4 +87,5 @@ def build_audit_summary(
             if p.ai_level == "medium" and not any(pa.ai_level == "high" for pa in p.paragraphs)
         ),
         active_ai_models=active_models,
+        low_confidence_paragraphs=sum(1 for pa in all_paras if pa.confidence == "low"),
     )

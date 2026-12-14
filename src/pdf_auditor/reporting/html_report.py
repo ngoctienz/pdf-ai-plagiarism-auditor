@@ -184,6 +184,9 @@ def _render_paragraph_card(pa: ParagraphResult) -> str:
         )
     else:
         badges.append(f'<span class="pill pill-green">⚪ Tự nhiên: {pa.ensemble_ai_prob:.1f}%</span>')
+    if pa.confidence == "low":
+        reason = html_lib.escape(", ".join(pa.confidence_reasons) or "ít văn bản hiệu dụng")
+        badges.append(f'<span class="pill">⚠️ Độ tin cậy thấp: {reason}</span>')
 
     if pa.is_plagiarized:
         srcs = list(dict.fromkeys(m.source_label for m in pa.plagiarism_matches))
@@ -310,14 +313,14 @@ def generate_html_report(
 <html lang="vi">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Báo cáo Sàng lọc AI &amp; Đạo văn v3.0.1 — {html_lib.escape(summary.pdf_filename)}</title>
+<title>Báo cáo Sàng lọc AI &amp; Đạo văn v3.1.0 — {html_lib.escape(summary.pdf_filename)}</title>
 <style>
 {DASHBOARD_CSS}
 </style>
 </head>
 <body>
 <header class="topbar"><div class="container">
-  <div class="brand">Vietnamese AI &amp; Plagiarism Screening Report v3.0.1</div>
+  <div class="brand">Vietnamese AI &amp; Plagiarism Screening Report v3.1.0</div>
   <h1>{html_lib.escape(summary.pdf_filename)}</h1>
   <div class="meta-line">
     <span>🕒 {html_lib.escape(summary.scan_time)} ({summary.elapsed_seconds}s)</span>

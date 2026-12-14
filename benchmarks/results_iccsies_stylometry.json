@@ -1,0 +1,70 @@
+{
+  "scorer": "stylometry",
+  "n": 500,
+  "n_human": 250,
+  "n_ai": 250,
+  "auroc_all": 0.9065,
+  "auroc_test": 0.9106,
+  "calibration_test": {
+    "brier": 0.1293,
+    "ece": 0.0903
+  },
+  "length_slices": {
+    ">160 từ": {
+      "n": 500,
+      "auroc": 0.90652
+    }
+  },
+  "operating_points": {
+    "fpr<=1%": {
+      "threshold": 71.5,
+      "accuracy": 0.752,
+      "tpr_recall": 0.52,
+      "fpr": 0.016,
+      "precision": 0.9701,
+      "f1": 0.6771
+    },
+    "fpr<=5%": {
+      "threshold": 54.7,
+      "accuracy": 0.824,
+      "tpr_recall": 0.728,
+      "fpr": 0.08,
+      "precision": 0.901,
+      "f1": 0.8053
+    },
+    "fpr<=10%": {
+      "threshold": 49.3,
+      "accuracy": 0.828,
+      "tpr_recall": 0.8,
+      "fpr": 0.144,
+      "precision": 0.8475,
+      "f1": 0.823
+    },
+    "threshold=50": {
+      "threshold": 50.0,
+      "accuracy": 0.828,
+      "tpr_recall": 0.8,
+      "fpr": 0.144,
+      "precision": 0.8475,
+      "f1": 0.823
+    },
+    "threshold=65": {
+      "threshold": 65.0,
+      "accuracy": 0.796,
+      "tpr_recall": 0.616,
+      "fpr": 0.024,
+      "precision": 0.9625,
+      "f1": 0.7512
+    },
+    "threshold=75": {
+      "threshold": 75.0,
+      "accuracy": 0.708,
+      "tpr_recall": 0.432,
+      "fpr": 0.016,
+      "precision": 0.9643,
+      "f1": 0.5967
+    }
+  },
+  "dataset": "ICCIES-2025-DetectAI/vietnamese_news_human_ai (CC BY 4.0), stratified sample offsets 2000..198000 step 4000, 10/offset; disjoint from stylometry calibration sample (offsets multiple of 4000)",
+  "note": "Stylometry layer only, news domain, 200-400 word articles. Not whole-system accuracy; not transferable to theses without re-benchmarking."
+}

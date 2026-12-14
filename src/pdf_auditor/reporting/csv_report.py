@@ -25,6 +25,8 @@ CSV_HEADERS = [
     "AI_Tong_hop_%",
     "So_lop_AI_bao_dong",
     "Muc_do_AI",
+    "Do_tin_cay",
+    "So_tu_hieu_dung",
     "CopyDetect_%",
     "Nguon_CopyDetect",
     "Semantic_%",
@@ -61,7 +63,7 @@ def generate_csv_report(pages: List[PageResult], output_csv_path: str) -> str:
             if not p.is_valid:
                 writer.writerow(
                     ["Trang", p.page_num, 0, f"Bo qua: {p.skip_reason}", p.word_count]
-                    + [""] * 18
+                    + [""] * 20
                     + [p.opening_excerpt]
                 )
                 continue
@@ -84,6 +86,8 @@ def generate_csv_report(pages: List[PageResult], output_csv_path: str) -> str:
                     p.ensemble_ai_prob,
                     f"{p.model_votes}/{p.active_models}",
                     ai_lbl.get(p.ai_level, "An toan"),
+                    p.confidence,
+                    sum(pa.effective_word_count for pa in p.paragraphs),
                     p.plagiarism_pct,
                     "; ".join(p.plagiarism_sources),
                     p.semantic_max_pct,
@@ -116,6 +120,8 @@ def generate_csv_report(pages: List[PageResult], output_csv_path: str) -> str:
                         pa.ensemble_ai_prob,
                         f"{pa.model_votes}/{pa.active_models}",
                         ai_lbl.get(pa.ai_level, "An toan"),
+                        pa.confidence,
+                        pa.effective_word_count,
                         pa.plagiarism_pct,
                         "; ".join(cd_s),
                         pa.semantic_max_pct,

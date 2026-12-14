@@ -50,7 +50,10 @@ def test_quoted_passage_scored_when_exclusion_off():
     page = _page([QUOTED, NORMAL])
     cfg = AuditConfig(pdf_path="x.pdf", mock_ai=True, exclude_quotes=False)
     run_ai_detectors([page], cfg)
-    assert page.paragraphs[0].ai_level == "high"
+    # Điểm ensemble cao nhưng đoạn quá ngắn (độ tin cậy thấp) nên không gắn cờ đỏ.
+    assert page.paragraphs[0].ensemble_ai_prob >= 70
+    assert page.paragraphs[0].confidence == "low"
+    assert page.paragraphs[0].ai_level == "medium"
 
 
 def test_quoted_passage_excluded_from_semantic_layer():

@@ -37,7 +37,12 @@ def compute_sentence_snippet_similarity(sentence: str, snippet: str) -> Tuple[fl
     matcher = difflib.SequenceMatcher(None, s_norm, n_norm)
     longest_chars = matcher.find_longest_match(0, len(s_norm), 0, len(n_norm)).size
     char_cov = (longest_chars / max(1, len(s_norm))) * 100.0
-    sim = round(max(char_cov, 0.65 * token_cov + 0.35 * char_cov), 1)
+    # Khớp chuỗi từ liên tiếp quan trọng hơn trùng túi từ (cùng chủ đề).
+    n_tok_list = [w for w in n_norm.split() if len(w) >= 2]
+    tok_matcher = difflib.SequenceMatcher(None, s_toks, n_tok_list)
+    longest_toks = tok_matcher.find_longest_match(0, len(s_toks), 0, len(n_tok_list)).size
+    seq_cov = longest_toks / max(1, len(s_toks)) * 100.0
+    sim = round(0.5 * seq_cov + 0.3 * char_cov + 0.2 * token_cov, 1)
     return min(100.0, sim), longest_chars
 
 
@@ -65,7 +70,7 @@ def run_web_plagiarism_layer(valid_pages: List[PageResult], config: AuditConfig)
     """
     Quét nguồn Internet miễn phí (DuckDuckGo `ddgs` + Wikipedia VN API):
       - Tự động lấy mẫu đều các câu đặc trưng trải khắp báo cáo (bỏ qua trích dẫn ngoặc kép).
-      - Chỉ gắn cờ khi mức khớp >= `config.web_min_similarity` hoặc trùng chuỗi liên tiếp >= 42 ký tự.
+      - Chỉ gắn cờ khi độ khớp chuỗi >= `config.web_min_similarity`, hoặc trùng liên tiếp >= 60 ký tự kèm khớp >= 45%.
     """
     if not config.enable_web_check:
         return "disabled"
@@ -98,7 +103,13 @@ def run_web_plagiarism_layer(valid_pages: List[PageResult], config: AuditConfig)
                 s_clean = normalize_whitespace(s)
                 wc = count_words(s_clean)
                 if 13 <= wc <= 34 and alpha_ratio(s_clean) >= 0.65:
-                    score = 100 - abs(wc - 20)
+                    # Ưu tiên câu đặc trưng: từ dài, số liệu, danh từ riêng
+                    # -> ít trùng ngẫu nhiên, dễ tìm đúng nguồn.
+                    words = s_clean.split()
+                    avg_len = sum(len(w) for w in words) / max(1, len(words))
+                    specifics = sum(1 for w in words if any(c.isdigit() for c in w))
+                    proper = sum(1 for w in words[1:] if w[:1].isupper())
+                    score = 100 - abs(wc - 20) + avg_len * 4 + specifics * 6 + proper * 4
                     if best_sent_for_page is None or score > best_sent_for_page[0]:
                         best_sent_for_page = (score, para, s_clean)
         if best_sent_for_page is not None:
@@ -143,7 +154,7 @@ def run_web_plagiarism_layer(valid_pages: List[PageResult], config: AuditConfig)
             if not body or not href:
                 continue
             sim, longest_c = compute_sentence_snippet_similarity(sent, body)
-            if sim >= config.web_min_similarity or (longest_c >= 42 and sim >= 40.0):
+            if sim >= config.web_min_similarity or (longest_c >= 60 and sim >= 45.0):
                 if best_match is None or sim > best_match.similarity_pct:
                     best_match = WebPlagiarismMatch(
                         url=href,
