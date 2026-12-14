@@ -1,0 +1,90 @@
+"""Hiệu chuẩn xác suất (calibration) và tổng hợp biểu quyết Ensemble 3 lớp AI."""
+
+from __future__ import annotations
+
+import math
+from typing import List, Optional, Tuple
+
+from ..models import AuditConfig
+
+
+def binoculars_score_to_prob(score: float, midpoint: float = 0.91, slope: float = 18.0) -> float:
+    """Chuyển đổi điểm Binoculars (thấp = AI hơn) sang xác suất AI % [0..100]."""
+    x = max(-30.0, min(30.0, slope * (score - midpoint)))
+    return round(100.0 / (1.0 + math.exp(x)), 1)
+
+
+def fastdetect_score_to_prob(score: float, midpoint: float = 1.45, slope: float = 1.8) -> float:
+    """Chuyển đổi điểm Fast-DetectGPT (cao = AI hơn) sang xác suất AI % [0..100]."""
+    x = max(-30.0, min(30.0, -slope * (score - midpoint)))
+    return round(100.0 / (1.0 + math.exp(x)), 1)
+
+
+def compute_ensemble_metrics(
+    bino_raw: Optional[float],
+    fastdetect_raw: Optional[float],
+    stylo_prob: Optional[float],
+    config: AuditConfig,
+) -> Tuple[Optional[float], Optional[float], float, int, int, str]:
+    """
+    Tổng hợp xác suất AI từ 3 lớp độc lập theo trọng số:
+      - Lớp 1 Binoculars     : 45%
+      - Lớp 2 Fast-DetectGPT : 40%
+      - Lớp 3 Stylometry-VN  : 15%
+
+    Phân mức cảnh báo:
+      - high   (Đỏ)  : ensemble >= 75% VÀ >= 2/3 lớp đồng thuận báo động
+      - medium (Vàng): ensemble >= 55% HOẶC ít nhất 1 lớp báo động mạnh
+      - low    (An toàn)
+    """
+    bino_prob = (
+        binoculars_score_to_prob(bino_raw, config.bino_midpoint, config.bino_slope)
+        if bino_raw is not None
+        else None
+    )
+    fd_prob = (
+        fastdetect_score_to_prob(fastdetect_raw, config.fastdetect_midpoint, config.fastdetect_slope)
+        if fastdetect_raw is not None
+        else None
+    )
+
+    weighted_parts: List[Tuple[float, float]] = []
+    votes, active, strong_single = 0, 0, False
+
+    if bino_prob is not None:
+        weighted_parts.append((bino_prob, 0.45))
+        active += 1
+        if bino_prob >= config.bino_vote_prob:
+            votes += 1
+        if bino_prob >= config.bino_strong_prob:
+            strong_single = True
+
+    if fd_prob is not None:
+        weighted_parts.append((fd_prob, 0.40))
+        active += 1
+        if fd_prob >= config.fastdetect_vote_prob:
+            votes += 1
+        if fd_prob >= config.fastdetect_strong_prob:
+            strong_single = True
+
+    if stylo_prob is not None:
+        weighted_parts.append((stylo_prob, 0.15))
+        active += 1
+        if stylo_prob >= config.stylometry_vote_prob:
+            votes += 1
+        if stylo_prob >= config.stylometry_strong_prob:
+            strong_single = True
+
+    if not weighted_parts:
+        return bino_prob, fd_prob, 0.0, 0, 0, "low"
+
+    ensemble = round(sum(p * w for p, w in weighted_parts) / sum(w for _, w in weighted_parts), 1)
+    min_votes_high = 2 if active >= 2 else 1
+    if ensemble >= config.ai_high_threshold and votes >= min_votes_high:
+        level = "high"
+    elif ensemble >= config.ai_medium_threshold or strong_single:
+        level = "medium"
+    else:
+        level = "low"
+
+    return bino_prob, fd_prob, ensemble, votes, active, level

@@ -1,0 +1,89 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdf-ai-plagiarism-auditor"
+version = "3.0.0"
+description = "Hệ thống Kiểm tra AI & Đạo văn Tiếng Việt 4 lớp chuẩn thương mại cho tài liệu PDF (tối ưu Google Colab T4 GPU)"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+    { name = "ngoctienz", email = "tien2k6v1@gmail.com" },
+]
+keywords = [
+    "ai-detection",
+    "plagiarism-detection",
+    "vietnamese-nlp",
+    "pdf",
+    "binoculars",
+    "fast-detectgpt",
+    "bge-m3",
+    "colab",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Text Processing :: Linguistic",
+]
+
+dependencies = [
+    "PyMuPDF>=1.24.0",
+    "numpy>=1.24.0",
+    "tqdm>=4.66.0",
+]
+
+[project.optional-dependencies]
+full = [
+    "copydetect>=0.5.0",
+    "pyvi>=0.1.1",
+    "sentence-transformers>=3.0.0",
+    "ddgs>=7.0.0",
+    "transformers>=4.44.0",
+    "accelerate>=0.33.0",
+    "sentencepiece>=0.2.0",
+    "einops>=0.7.0",
+    "pandas>=2.0.0",
+    "torch>=2.1.0",
+]
+colab = [
+    "copydetect>=0.5.0",
+    "pyvi>=0.1.1",
+    "sentence-transformers>=3.0.0",
+    "ddgs>=7.0.0",
+    "transformers>=4.44.0",
+    "accelerate>=0.33.0",
+    "sentencepiece>=0.2.0",
+    "einops>=0.7.0",
+    "pandas>=2.0.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/ngoctienz/pdf-ai-plagiarism-auditor"
+Repository = "https://github.com/ngoctienz/pdf-ai-plagiarism-auditor"
+Issues = "https://github.com/ngoctienz/pdf-ai-plagiarism-auditor/issues"
+
+[project.scripts]
+pdf-auditor = "pdf_auditor.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

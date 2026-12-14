@@ -1,0 +1,22 @@
+# Core PDF & numerical processing
+PyMuPDF>=1.24.0
+numpy>=1.24.0
+tqdm>=4.66.0
+pandas>=2.0.0
+
+# Vietnamese NLP & Plagiarism Detection (Layers 3, 4A, 4B, 4C)
+pyvi>=0.1.1
+copydetect>=0.5.0
+sentence-transformers>=3.0.0
+ddgs>=7.0.0
+
+# LLM Inference (Layers 1 & 2)
+transformers>=4.44.0
+accelerate>=0.33.0
+sentencepiece>=0.2.0
+einops>=0.7.0
+
+# Note:
+# - PyTorch (torch) comes pre-installed on Google Colab GPU runtimes.
+#   For local GPU/CPU installs, install PyTorch following https://pytorch.org/get-started/locally/
+# - Binoculars (Layer 1) is installed with --no-deps from https://github.com/ahans30/Binoculars.git
