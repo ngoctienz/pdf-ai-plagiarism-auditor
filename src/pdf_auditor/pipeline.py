@@ -108,6 +108,11 @@ def run_pipeline(
         f"• Trang hợp lệ / Tổng trang    : {summary.valid_pages_count} / {summary.total_pdf_pages} "
         f"({summary.total_paragraphs} đoạn)"
     )
+    if summary.omitted_short_paragraphs > 0:
+        print(
+            f"• Đoạn ngắn bị loại (<{config.min_words} từ)  : "
+            f"{summary.omitted_short_paragraphs} đoạn ({summary.omitted_short_words} từ không chấm)"
+        )
     print(
         f"• Điểm AI trung bình (trọng số từ): {summary.overall_ai_pct:.1f}% "
         f"(🔴 {summary.high_ai_paragraphs} cao | 🟡 {summary.medium_ai_paragraphs} TB)"

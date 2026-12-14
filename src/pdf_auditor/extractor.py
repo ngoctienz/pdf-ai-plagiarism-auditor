@@ -233,12 +233,17 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
 
             paragraphs: List[ParagraphResult] = []
             para_idx = 0
+            omitted_short_paragraphs = 0
+            omitted_short_words = 0
             for blk in merged_blocks:
                 for sub_text, sub_lines, sub_bbox, sub_lbboxes in split_long_paragraph(
                     blk["text"], blk["raw_lines"], blk["bbox"], blk["line_bboxes"]
                 ):
                     w_cnt = count_words(sub_text)
                     if w_cnt < config.min_words or alpha_ratio(sub_text) < 0.45:
+                        if w_cnt > 0 and alpha_ratio(sub_text) >= 0.45:
+                            omitted_short_paragraphs += 1
+                            omitted_short_words += w_cnt
                         continue
                     para_idx += 1
                     _, q_cnt = mask_quoted_segments_same_len(sub_text)
@@ -259,6 +264,8 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
                 comb_txt = " ".join(b["text"] for b in candidate_blocks).strip()
                 comb_w = count_words(comb_txt)
                 if comb_w >= config.min_words and alpha_ratio(comb_txt) >= 0.45:
+                    omitted_short_paragraphs = 0
+                    omitted_short_words = 0
                     _, q_cnt = mask_quoted_segments_same_len(comb_txt)
                     paragraphs.append(
                         ParagraphResult(
@@ -298,6 +305,8 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
                     word_count=sum(p.word_count for p in paragraphs),
                     is_valid=True,
                     paragraphs=paragraphs,
+                    omitted_short_paragraphs=omitted_short_paragraphs,
+                    omitted_short_words=omitted_short_words,
                 )
             )
     finally:

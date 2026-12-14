@@ -56,8 +56,11 @@ def run_binoculars_layer(
                         obs_path = snapshot_download(MODEL_BINOCULARS_OBSERVER, revision=obs_rev)
                     if perf_rev:
                         perf_path = snapshot_download(MODEL_BINOCULARS_PERFORMER, revision=perf_rev)
-                except Exception:
-                    pass
+                except Exception as rev_exc:
+                    print(
+                        f"   ⚠️  Không thể ghim revision Binoculars qua snapshot_download ({type(rev_exc).__name__}: {rev_exc}); "
+                        "đang tải nhánh mặc định -> kết quả có thể không tái lập 100%."
+                    )
 
                 bino = Binoculars(
                     observer_name_or_path=obs_path,

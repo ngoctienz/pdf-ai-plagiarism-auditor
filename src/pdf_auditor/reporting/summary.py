@@ -88,4 +88,6 @@ def build_audit_summary(
         ),
         active_ai_models=active_models,
         low_confidence_paragraphs=sum(1 for pa in all_paras if pa.confidence == "low"),
+        omitted_short_paragraphs=sum(p.omitted_short_paragraphs for p in valid_pages),
+        omitted_short_words=sum(p.omitted_short_words for p in valid_pages),
     )

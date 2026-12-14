@@ -103,6 +103,10 @@ def run_semantic_bge_layer(
                             MODEL_EMBEDDING_SEMANTIC, device=device_str, revision=rev
                         )
                     except TypeError:
+                        print(
+                            "   ⚠️  Phiên bản sentence-transformers hiện tại không hỗ trợ tham số revision=...; "
+                            "đang tải BGE-M3 nhánh mặc định -> kết quả có thể không tái lập 100%."
+                        )
                         st_model = SentenceTransformer(MODEL_EMBEDDING_SEMANTIC, device=device_str)
                     if device_str == "cuda":
                         st_model.half()

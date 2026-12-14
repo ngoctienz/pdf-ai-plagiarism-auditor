@@ -229,6 +229,8 @@ class PageResult:
     web_max_pct: float = 0.0
     web_match_count: int = 0
     web_sources: List[str] = field(default_factory=list)
+    omitted_short_paragraphs: int = 0
+    omitted_short_words: int = 0
 
 
 @dataclass
@@ -265,3 +267,5 @@ class AuditSummary:
     medium_ai_pages: int
     active_ai_models: List[str] = field(default_factory=list)
     low_confidence_paragraphs: int = 0
+    omitted_short_paragraphs: int = 0
+    omitted_short_words: int = 0

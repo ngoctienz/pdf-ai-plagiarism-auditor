@@ -432,3 +432,58 @@ def test_benchmark_partial_ensemble_guard(monkeypatch):
     scores, _, missing = bench.score_rows(rows, "ensemble", allow_partial_ensemble=True)
     assert len(scores) == 2
     assert missing == ["binoculars"]
+
+
+def test_omitted_short_paragraphs_tracked_transparently(tmp_path: Path):
+    pdf_path = tmp_path / "with_short.pdf"
+    doc = fitz.open()
+    pg = doc.new_page()
+    pg.insert_textbox(
+        fitz.Rect(60, 80, 520, 120),
+        "Doan mo dau ngan doc lap chi co muoi lam tu trong trang nay.",
+        fontsize=11,
+    )
+    pg.insert_textbox(
+        fitz.Rect(60, 220, 520, 440),
+        "Trong dot khao sat tai ba xuong co khi o Hai Phong thang truoc, chung toi ghi nhan thoi gian cho "
+        "may cat CNC trung binh len toi 18 phut moi ca. Nguyen nhan khong nam o phan cung ma do quy trinh "
+        "ban giao ban ve giay bi chong cheo giua to thiet ke va kho vat tu. Khi nhom thu nghiem quet ma QR "
+        "truc tiep tai ban gia cong, ty le sai lech phoi giam xuong con 1.9 phan tram sau hai tuan.",
+        fontsize=11,
+    )
+    doc.save(str(pdf_path))
+    doc.close()
+
+    res = run_pipeline(
+        AuditConfig(pdf_path=str(pdf_path), out_dir=str(tmp_path / "out"), min_words=40, mock_ai=True)
+    )
+    summary = res["summary"]
+    assert summary.valid_pages_count == 1
+    assert summary.omitted_short_paragraphs == 1
+    assert summary.omitted_short_words >= 10
+
+
+def test_bge_revision_typeerror_prints_warning(monkeypatch, capsys):
+    import types
+    import numpy as np
+    from pdf_auditor.plagiarism.semantic import run_semantic_bge_layer
+
+    class _FakeST:
+        def __init__(self, model_name, device="cpu"):
+            self.model_name = model_name
+
+        def encode(self, texts, **kwargs):
+            return np.ones((len(texts), 4), dtype=np.float32)
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=_FakeST))
+    p1 = ParagraphResult(page_num=1, para_index=1, text="word " * 50, word_count=50, bbox=(0, 0, 100, 100))
+    page = PageResult(
+        page_num=1, page_width=595, page_height=842, full_text=p1.text, opening_excerpt=p1.text[:50],
+        word_count=50, is_valid=True, paragraphs=[p1],
+    )
+    run_semantic_bge_layer(
+        [page], "external", [{"label": "r.txt", "text": "word " * 50}],
+        AuditConfig(pdf_path="x.pdf", mock_ai=False, device="cpu"),
+    )
+    out = capsys.readouterr().out
+    assert "revision=" in out and "không tái lập" in out
