@@ -5,6 +5,8 @@ from __future__ import annotations
 import bisect
 import re
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -59,8 +61,29 @@ def extract_spans_from_marked_text(marked_text: str, start_marker: str, end_mark
     return merge_intervals(spans)
 
 
+def _read_docx_text(docx_path: Path) -> str:
+    """Đọc toàn bộ đoạn văn bản từ file Microsoft Word (.docx) chỉ dùng thư viện chuẩn."""
+    try:
+        with zipfile.ZipFile(str(docx_path), "r") as zf:
+            xml_bytes = zf.read("word/document.xml")
+    except Exception:
+        return ""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return ""
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    paragraphs: List[str] = []
+    for p_el in root.iter(f"{ns}p"):
+        texts = [t_el.text for t_el in p_el.iter(f"{ns}t") if t_el.text]
+        line = normalize_whitespace("".join(texts))
+        if line:
+            paragraphs.append(line)
+    return "\n\n".join(paragraphs)
+
+
 def read_reference_file(ref_path: Path, min_words: int = 30) -> Tuple[str, List[Tuple[int, int]], List[Dict[str, Any]]]:
-    """Đọc file tài liệu tham khảo (.pdf hoặc .txt) cho cả Tầng 4A (nguyên văn) và 4B (ngữ nghĩa)."""
+    """Đọc file tài liệu tham khảo (.pdf, .docx hoặc .txt) cho cả Tầng 4A và 4B."""
     ext = ref_path.suffix.lower()
     ref_chunks: List[Dict[str, Any]] = []
 
@@ -99,6 +122,13 @@ def read_reference_file(ref_path: Path, min_words: int = 30) -> Tuple[str, List[
 
     if ext == ".txt":
         raw = ref_path.read_text(encoding="utf-8", errors="ignore")
+        _split_chunks(raw, ref_path.name)
+        return normalize_whitespace(raw), [], ref_chunks
+
+    if ext == ".docx":
+        raw = _read_docx_text(ref_path)
+        if not raw:
+            return "", [], []
         _split_chunks(raw, ref_path.name)
         return normalize_whitespace(raw), [], ref_chunks
 
@@ -195,9 +225,7 @@ def winnowing_fallback_compare(
 
 
 def _safe_lower(s: str) -> str:
-    from ..text_utils import normalize_unicode
-
-    s = normalize_unicode(s)
+    """Chuyển chữ thường và thay dấu câu bằng khoảng trắng, bảo toàn chính xác độ dài 1:1."""
     return "".join(
         (c.lower() if len(c.lower()) == 1 else c) if (c.isalnum() or c in " _") else " "
         for c in s
@@ -215,7 +243,7 @@ def run_verbatim_plagiarism_layer(
     """Chạy Tầng 4A (Copy nguyên văn) bằng `copydetect` (`filter=False`) hoặc Winnowing dự phòng."""
     try:
         import copydetect  # type: ignore
-        from copydetect import CodeFingerprint, CopyDetector, compare_files  # type: ignore
+        from copydetect import CodeFingerprint, compare_files  # type: ignore
 
         verbatim_engine = "copydetect"
     except ImportError:
@@ -254,18 +282,6 @@ def run_verbatim_plagiarism_layer(
                     rf_str = str(rf)
                     ref_file_meta[rf_str] = rd
                     ref_fps[rf_str] = CodeFingerprint(rf_str, config.noise_t, win_size, filter=False)
-
-            detector = CopyDetector(
-                test_dirs=[str(target_dir)],
-                ref_dirs=[str(ref_tmp_dir)] if mode == "external" else [str(target_dir)],
-                extensions=["txt"],
-                noise_t=config.noise_t,
-                guarantee_t=config.guarantee_t,
-                display_t=0.01,
-                disable_filtering=True,
-                silent=True,
-            )
-            detector.run()
 
             test_list = list(target_files.keys())
             compare_pool = list(ref_file_meta.keys()) if mode == "external" else test_list

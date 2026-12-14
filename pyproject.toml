@@ -65,6 +65,10 @@ colab = [
     "sentencepiece>=0.2.0",
     "einops>=0.7.0",
     "pandas>=2.0.0",
+    "gradio>=4.40.0",
+]
+ui = [
+    "gradio>=4.40.0",
 ]
 dev = [
     "pytest>=8.0.0",
@@ -77,6 +81,7 @@ Issues = "https://github.com/ngoctienz/pdf-ai-plagiarism-auditor/issues"
 
 [project.scripts]
 pdf-auditor = "pdf_auditor.cli:main"
+pdf-auditor-ui = "pdf_auditor.web_ui:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

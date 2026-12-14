@@ -2,11 +2,21 @@
 
 Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [3.2.0] - 2026-12-14
+
+### Added
+- Giao diện Web kéo-thả Gradio (`src/pdf_auditor/web_ui.py`, lệnh `pdf-auditor-ui`, extras `[ui]` và `[colab]`): kéo-thả PDF & nhiều tài liệu tham khảo (`.pdf`, `.docx`, `.txt`), thanh tiến độ trực tiếp, xem trước Dashboard HTML trong trình duyệt và tải gói `.zip` 1-click.
+- Bước 2A trong notebook Colab mở thẳng Giao diện Web kéo-thả (bên cạnh Bước 2B Form nhanh).
+- Hỗ trợ đọc tài liệu tham khảo định dạng Microsoft Word (`.docx`) chỉ bằng thư viện chuẩn Python (0 phụ thuộc ngoài).
+- Xuất thêm báo cáo JSON có cấu trúc (`*_report.json`) và hỗ trợ `progress_callback` trong `run_pipeline`.
+- Mở rộng `benchmarks/benchmark.py` hỗ trợ thêm `--scorer binoculars`, `--scorer fastdetect`, `--scorer ensemble` để hiệu chuẩn các lớp neural trên GPU.
 
 ### Changed
-- Gom số phiên bản về một nguồn duy nhất `src/pdf_auditor/_version.py`; `pyproject.toml` đọc động, banner CLI, tiêu đề HTML và User-Agent Wikipedia tự đồng bộ.
-- Đồng bộ tài liệu: cây thư mục README bổ sung `benchmarks/` và `_version.py`; CONTRIBUTING bổ sung hướng dẫn tăng phiên bản và hiệu chuẩn; tiêu đề Bước 2 của notebook Colab bỏ phiên bản cứng `v3.0`.
+- Hỗ trợ tự động nhận diện và sắp xếp đúng thứ tự đọc cho **PDF 2 cột** (bài báo khoa học IEEE/ACM/tạp chí) trong `extractor.py`.
+- Cải thiện chống pha loãng điểm AI ở đoạn ngắn: Fast-DetectGPT sử dụng `prefix_contexts` (lấy đuôi đoạn trước làm ngữ cảnh nhưng chỉ chấm trên đúng token của đoạn hiện tại), và tách biệt đoạn rỗng sau khi che trích dẫn.
+- Xóa bước gọi thừa `CopyDetector.run()` trong `plagiarism/verbatim.py` (tăng tốc ~2x Tầng 4A) và bảo toàn độ dài ký tự 1:1 chống lệch offset highlight.
+- Khử tô chồng kép quad highlight trong `annotator.py` (bước nhảy không chồng lấp + `_dedupe_quads`).
+- Gom số phiên bản về một nguồn duy nhất `src/pdf_auditor/_version.py` (`pyproject.toml`, CLI, HTML, Wikipedia User-Agent tự đồng bộ).
 
 ## [3.1.0] - 2026-12-14
 

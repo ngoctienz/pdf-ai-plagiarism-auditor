@@ -4,26 +4,36 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Callable, Dict, Optional
 
+from ._version import __version__
 from .ai_detectors import run_ai_detectors
 from .annotator import generate_annotated_pdf
 from .extractor import extract_pdf
-from ._version import __version__
 from .models import AuditConfig
 from .plagiarism import run_plagiarism_check
-from .reporting import build_audit_summary, generate_csv_report, generate_html_report
+from .reporting import build_audit_summary, generate_csv_report, generate_html_report, generate_json_report
 
 
-def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
+def run_pipeline(
+    config: AuditConfig,
+    progress_callback: Optional[Callable[[float, str], None]] = None,
+) -> Dict[str, Any]:
     """
     Thực thi trọn vẹn quy trình 5 bước:
       1. Trích xuất PDF & lọc nhiễu, loại trừ trích dẫn/TLTK (`extract_pdf`)
       2. Chấm điểm AI 3 lớp tiếng Việt (`run_ai_detectors`)
       3. Kiểm tra Đạo văn 3 tầng (`run_plagiarism_check`)
       4. Tô màu 5 lớp trực tiếp lên PDF (`generate_annotated_pdf`)
-      5. Tổng hợp chỉ số & xuất HTML Dashboard + CSV (`build_audit_summary`, `generate_html_report`, `generate_csv_report`)
+      5. Tổng hợp chỉ số & xuất HTML Dashboard + CSV + JSON
     """
+    def _notify(ratio: float, msg: str) -> None:
+        if progress_callback is not None:
+            try:
+                progress_callback(ratio, msg)
+            except Exception:
+                pass
+
     t0 = time.time()
     pdf_path = Path(config.pdf_path)
     out_dir = Path(config.out_dir) if config.out_dir else pdf_path.parent
@@ -33,6 +43,7 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     ann_pdf = str(out_dir / f"{stem}_annotated.pdf")
     rep_html = str(out_dir / f"{stem}_report.html")
     rep_csv = str(out_dir / f"{stem}_report.csv")
+    rep_json = str(out_dir / f"{stem}_report.json")
 
     print("=" * 78)
     print(f"🚀 CÔNG CỤ SÀNG LỌC AI & ĐẠO VĂN TIẾNG VIỆT v{__version__} (KẾT QUẢ THAM KHẢO)")
@@ -49,6 +60,7 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     )
     print("-" * 78)
 
+    _notify(0.05, "Bước 1/5: Đang trích xuất văn bản PDF & lọc trang nhiễu...")
     pages = extract_pdf(str(pdf_path), config)
     valid_cnt = sum(1 for p in pages if p.is_valid)
     para_cnt = sum(len(p.paragraphs) for p in pages if p.is_valid)
@@ -56,11 +68,22 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
         f"✅ Trích xuất hoàn tất: {valid_cnt}/{len(pages)} trang hợp lệ ({para_cnt} đoạn), "
         f"loại trừ {len(pages) - valid_cnt} trang."
     )
+    if valid_cnt == 0 and len(pages) > 0:
+        print(
+            "⚠️  Không tìm thấy đoạn văn bản hợp lệ nào (file PDF có thể là ảnh scan chưa OCR "
+            "hoặc các đoạn quá ngắn so với --min-words)."
+        )
 
+    _notify(0.20, "Bước 2/5: Đang chấm điểm AI 3 lớp tiếng Việt...")
     active_models, fd_model_used = run_ai_detectors(pages, config)
+
+    _notify(0.60, "Bước 3/5: Đang kiểm tra đạo văn 3 tầng (nguyên văn, paraphrase, web)...")
     plag_mode, plag_engine, sem_engine, web_engine, ref_cnt = run_plagiarism_check(pages, config.ref_dir, config)
+
+    _notify(0.85, "Bước 4/5: Đang tô màu trực tiếp lên file PDF...")
     generate_annotated_pdf(str(pdf_path), pages, ann_pdf, config)
 
+    _notify(0.93, "Bước 5/5: Đang xuất Dashboard HTML, CSV và JSON...")
     summary = build_audit_summary(
         pages,
         config,
@@ -75,6 +98,8 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     )
     generate_html_report(pages, summary, rep_html, semantic_threshold=config.semantic_threshold)
     generate_csv_report(pages, rep_csv)
+    generate_json_report(pages, summary, rep_json)
+    _notify(1.0, "Hoàn tất!")
 
     print("\n" + "=" * 78)
     print(f"🎉 HOÀN TẤT SÀNG LỌC BÁO CÁO v{__version__}!")
@@ -104,6 +129,7 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     print(f"📕 PDF tô màu trực tiếp        : {ann_pdf}")
     print(f"🌐 Dashboard báo cáo HTML      : {rep_html}")
     print(f"📊 Bảng điểm chi tiết CSV      : {rep_csv}")
+    print(f"🧾 Dữ liệu có cấu trúc JSON    : {rep_json}")
     print("=" * 78)
 
     return {
@@ -111,4 +137,5 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
         "annotated_pdf": ann_pdf,
         "html_report": rep_html,
         "csv_report": rep_csv,
+        "json_report": rep_json,
     }

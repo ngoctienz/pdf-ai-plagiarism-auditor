@@ -28,6 +28,47 @@ from .text_utils import (
 )
 
 
+def _sort_blocks_reading_order(blocks: List[Dict[str, Any]], page_w: float) -> List[Dict[str, Any]]:
+    """
+    Sắp xếp khối văn bản theo đúng thứ tự đọc tự nhiên (hỗ trợ cả bố cục 1 cột và 2 cột).
+
+    Với bài báo khoa học 2 cột (IEEE/ACM/tạp chí), `sort=True` mặc định của PyMuPDF
+    trộn dòng cột trái và cột phải theo trục Y. Hàm này tách rõ:
+      1. Khối tiêu đề/banner vắt ngang phía trên
+      2. Toàn bộ cột trái từ trên xuống
+      3. Toàn bộ cột phải từ trên xuống
+      4. Khối vắt ngang phía dưới (nếu có)
+    """
+    if len(blocks) < 4 or page_w <= 0:
+        return blocks
+
+    mid = page_w * 0.50
+    left_blocks: List[Dict[str, Any]] = []
+    right_blocks: List[Dict[str, Any]] = []
+    wide_blocks: List[Dict[str, Any]] = []
+
+    for b in blocks:
+        x0, _, x1, _ = b["bbox"]
+        w = x1 - x0
+        if w <= page_w * 0.48 and x1 <= page_w * 0.54:
+            left_blocks.append(b)
+        elif w <= page_w * 0.48 and x0 >= page_w * 0.46:
+            right_blocks.append(b)
+        else:
+            wide_blocks.append(b)
+
+    narrow_total = len(left_blocks) + len(right_blocks)
+    if len(left_blocks) >= 2 and len(right_blocks) >= 2 and narrow_total / len(blocks) >= 0.55:
+        col_top = min(b["bbox"][1] for b in left_blocks + right_blocks)
+        top_wide = sorted([b for b in wide_blocks if b["bbox"][3] <= col_top + 12.0], key=lambda b: (b["bbox"][1], b["bbox"][0]))
+        bot_wide = sorted([b for b in wide_blocks if b["bbox"][3] > col_top + 12.0], key=lambda b: (b["bbox"][1], b["bbox"][0]))
+        left_sorted = sorted(left_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
+        right_sorted = sorted(right_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0]))
+        return top_wide + left_sorted + right_sorted + bot_wide
+
+    return blocks
+
+
 def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
     """
     Trích xuất từng trang và đoạn văn hợp lệ từ file PDF.
@@ -128,6 +169,7 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
                 )
                 continue
 
+            candidate_blocks = _sort_blocks_reading_order(candidate_blocks, page_w)
             merged_blocks: List[Dict[str, Any]] = []
             for blk in candidate_blocks:
                 if merged_blocks:

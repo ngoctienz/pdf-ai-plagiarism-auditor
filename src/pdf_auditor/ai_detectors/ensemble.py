@@ -79,16 +79,36 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
             para.effective_word_count = count_words(text)
             para.confidence, para.confidence_reasons = text_confidence(text)
 
-    # Cửa sổ ngữ cảnh cho lớp neural: detector zero-shot cần ~150-300 từ mới
-    # ổn định; đoạn ngắn được ghép với đoạn kề cùng trang (mục tiêu 170 từ)
-    # thay vì chấm riêng lẻ 40 từ đầy nhiễu. Stylometry vẫn chấm theo đoạn.
+    # Cửa sổ ngữ cảnh cho lớp neural:
+    # - Đoạn đã bị che trích dẫn hoàn toàn (< 10 từ hiệu dụng) giữ tách riêng để
+    #   KHÔNG mượn điểm từ đoạn kề bên.
+    # - Lớp 2 (Fast-DetectGPT) nhận `prefix_contexts` (đuôi đoạn trước làm ngữ cảnh
+    #   nhưng chỉ chấm token của chính đoạn văn đó -> tránh pha loãng nhãn AI/Người).
     window_words: Dict[Tuple[int, int], int] = {}
+    prefix_contexts: Dict[Tuple[int, int], Tuple[str, str]] = {}
     para_items: List[Tuple[ParagraphResult, str]] = []
     for p in valid_pages:
         groups: List[List[ParagraphResult]] = []
         current: List[ParagraphResult] = []
         current_words = 0
+        prev_own_text = ""
         for para in p.paragraphs:
+            k = (p.page_num, para.para_index)
+            own = own_texts[k]
+            if 10 <= para.effective_word_count < 90 and prev_own_text:
+                tail_words = prev_own_text.split()[-90:]
+                prefix_contexts[k] = (" ".join(tail_words), own[: config.max_para_chars])
+            if para.effective_word_count >= 15:
+                prev_own_text = own
+
+            # Đoạn rỗng sau khi che trích dẫn -> đứng riêng, không gộp vào nhóm kề
+            if para.effective_word_count < 10:
+                if current:
+                    groups.append(current)
+                    current, current_words = [], 0
+                groups.append([para])
+                continue
+
             # Đoạn đã đủ dài không ghép vào nhóm trước: tránh pha loãng tín
             # hiệu khi trang trộn đoạn AI và đoạn người viết.
             if current and current_words >= 80 and para.effective_word_count >= 80:
@@ -100,12 +120,12 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
                 groups.append(current)
                 current, current_words = [], 0
         if current:
-            if groups and current_words < 80:
+            if groups and current_words < 80 and sum(pa.effective_word_count for pa in groups[-1]) >= 10:
                 groups[-1].extend(current)
             else:
                 groups.append(current)
         for group in groups:
-            window = " ".join(own_texts[(p.page_num, pa.para_index)] for pa in group)
+            window = " ".join(own_texts[(p.page_num, pa.para_index)] for pa in group).strip()
             window = window[: config.max_para_chars]
             w_words = count_words(window)
             for pa in group:
@@ -152,10 +172,10 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
             if bino_ok:
                 active_models.append("Binoculars (Qwen2.5-1.5B)")
 
-            # Lớp 2: Fast-DetectGPT + Soi cấp câu
+            # Lớp 2: Fast-DetectGPT + Soi cấp câu (có prefix context chống pha loãng đoạn ngắn)
             try:
                 fd_scores, fd_model_used = run_fast_detect_and_sentence_layer(
-                    para_items, bino_probs_map, config, device_str
+                    para_items, bino_probs_map, config, device_str, prefix_contexts=prefix_contexts
                 )
                 if fd_scores:
                     active_models.append(f"Fast-DetectGPT ({fd_model_used.split('/')[-1]})")

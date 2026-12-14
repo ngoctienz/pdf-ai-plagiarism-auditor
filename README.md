@@ -1,4 +1,4 @@
-# PDF AI & Plagiarism Auditor (v3.1.0)
+# PDF AI & Plagiarism Auditor (v3.2.0)
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ngoctienz/pdf-ai-plagiarism-auditor/blob/main/notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -24,10 +24,12 @@ Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đ�
 3. **Loại trừ trích dẫn & phần phụ trợ** (áp dụng nhất quán cho cả lớp AI, ngữ nghĩa, nguyên văn và web)
    - Tự động che trích dẫn hợp lệ trong ngoặc kép (`“...”`, `"..."`, `«...»`) mà không lệch offset ký tự.
    - Tự động bỏ qua trang bìa, mục lục, chú thích hình/bảng, bảng số liệu và mục Tài liệu tham khảo / Phụ lục.
-4. **Đầu ra trực quan 3 định dạng**
-   - `*_annotated.pdf`: File PDF gốc được tô sáng trực tiếp theo **5 mã màu** kèm chú thích chi tiết.
+4. **Đầu ra trực quan 4 định dạng & Giao diện Web kéo-thả**
+   - `*_annotated.pdf`: File PDF gốc được tô sáng trực tiếp theo **5 mã màu** (không tô chồng kép) kèm chú thích chi tiết.
    - `*_report.html`: Dashboard tương tác tự chứa (biểu đồ rủi ro theo trang, bảng ưu tiên biên tập, bộ lọc đa tầng, gạch chân câu nghi AI, tô đậm từ nối sáo rỗng và gợi ý sửa).
    - `*_report.csv`: Bảng điểm chi tiết từng trang và từng đoạn (UTF-8 BOM mở trực tiếp trên Excel).
+   - `*_report.json`: Dữ liệu kết quả có cấu trúc đầy đủ để tích hợp API/Web/LMS.
+   - **Gradio Web UI (`pdf-auditor-ui`):** Kéo-thả PDF & tài liệu tham khảo (`.pdf`, `.docx`, `.txt`), xem Dashboard trực tiếp ngay trên trình duyệt và tải gói `.zip` 1-click.
 
 ### Bảng mã màu trực quan
 
@@ -48,8 +50,8 @@ Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đ�
    https://colab.research.google.com/github/ngoctienz/pdf-ai-plagiarism-auditor/blob/main/notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb
    ```
 2. Chọn `Runtime -> Change runtime type -> T4 GPU`.
-3. Chạy **Bước 1** (tự động `git clone` repo này, cài đặt gói `pdf-ai-plagiarism-auditor` và `Binoculars`).
-4. Chạy **Bước 2** (tải file PDF lên, tùy chỉnh tham số ngay trên Form, chạy kiểm tra và tự động tải về gói báo cáo `.zip`).
+3. Chạy **Bước 1** (tự động `git clone` repo này, cài đặt gói `pdf-ai-plagiarism-auditor` + `Gradio` + `Binoculars`).
+4. Chạy **Bước 2A (Khuyên dùng)** để mở **Giao diện Web kéo-thả PDF trực quan** (xem Dashboard ngay trên trình duyệt & tải ZIP), hoặc chạy **Bước 2B** nếu thích dùng Form nhanh.
 
 > **Khi deploy lên repo GitHub của riêng bạn:** chỉ cần thay `ngoctienz/pdf-ai-plagiarism-auditor` trong nút Open in Colab ở `README.md` và tham số `REPO_URL` tại Cell 1 của [notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb](notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb) bằng `<username>/<repo-name>` của bạn.
 
@@ -98,7 +100,10 @@ pdf-auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra --web-check
 # Hoặc gọi qua module Python
 python -m pdf_auditor --pdf path/to/report.pdf --ref-dir ./tai_lieu_mau --out-dir ./ket_qua_kiem_tra
 
-# Chạy thử nhanh không cần GPU / không tải model (chế độ giả lập để kiểm thử luồng)
+# Chạy giao diện Web kéo-thả cục bộ (cần `pip install -e ".[ui]"`)
+pdf-auditor-ui
+
+# Hoặc chạy thử nhanh không cần GPU / không tải model (chế độ giả lập để kiểm thử luồng)
 pdf-auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra --mock-ai --no-web-check
 ```
 
@@ -172,10 +177,12 @@ pdf-ai-plagiarism-auditor/
 │   ├── reporting/                             # Module 5: Xuất báo cáo
 │   │   ├── summary.py                         # Tính chỉ số KPI tổng quan (`AuditSummary`)
 │   │   ├── csv_report.py                      # Xuất bảng điểm CSV (UTF-8 BOM)
+│   │   ├── json_report.py                     # Xuất dữ liệu có cấu trúc JSON
 │   │   ├── assets.py                          # CSS & JavaScript tách riêng của Dashboard
 │   │   └── html_report.py                     # Kết xuất Dashboard HTML tương tác
-│   ├── pipeline.py                            # Điều phối trọn gói 5 module
-│   └── cli.py                                 # Phân tích tham số & điểm khởi chạy CLI
+│   ├── pipeline.py                            # Điều phối trọn gói 5 module (hỗ trợ progress callback)
+│   ├── cli.py                                 # Phân tích tham số & điểm khởi chạy CLI
+│   └── web_ui.py                              # Giao diện Web kéo-thả Gradio (`pdf-auditor-ui`)
 ├── tests/                                     # Bộ kiểm thử tự động (pytest)
 ├── benchmarks/                                # Đo độ chính xác & dữ liệu hiệu chuẩn ngưỡng
 ├── pyproject.toml                             # Cấu hình đóng gói PEP 621 & entry point

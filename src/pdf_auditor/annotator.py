@@ -22,42 +22,63 @@ from .constants import (
 from .models import AuditConfig, PageResult
 
 
+def _dedupe_quads(quads: List[Any], tol: float = 2.0) -> List[Any]:
+    """Khử các quad trùng lặp hoặc gần trùng nhau để tránh tô đè đậm 2 lớp trên cùng một chữ."""
+    unique: List[Any] = []
+    seen_rects: List[Tuple[float, float, float, float]] = []
+    for q in quads:
+        r = q.rect if hasattr(q, "rect") else fitz.Rect(q)
+        box = (float(r.x0), float(r.y0), float(r.x1), float(r.y1))
+        if any(
+            abs(box[0] - s[0]) <= tol
+            and abs(box[1] - s[1]) <= tol
+            and abs(box[2] - s[2]) <= tol
+            and abs(box[3] - s[3]) <= tol
+            for s in seen_rects
+        ):
+            continue
+        seen_rects.append(box)
+        unique.append(q)
+    return unique
+
+
 def locate_text_quads(
     page: Any,
     target_text: str,
     clip_bbox: Tuple[float, float, float, float],
     fallback_line_bboxes: Optional[List[Tuple[float, float, float, float]]] = None,
 ) -> List[Any]:
-    """Tìm tọa độ quads chính xác của đoạn văn bản trong vùng clip trên trang PDF."""
+    """Tìm tọa độ quads chính xác của đoạn văn bản trong vùng clip trên trang PDF (không tô đè kép)."""
     clip_rect = fitz.Rect(clip_bbox[0] - 8.0, clip_bbox[1] - 8.0, clip_bbox[2] + 8.0, clip_bbox[3] + 8.0)
     quads: List[Any] = []
     words = target_text.split()
     if not words:
         return []
 
+    # Chia cụm 8 từ không chồng lấp; cụm nào không khớp mới chia nhỏ tiếp thành 4 từ.
     chunks = (
         [target_text]
         if len(words) <= 8
-        else [
-            " ".join(words[i : i + 8])
-            for i in range(0, len(words), 6)
-            if len(" ".join(words[i : i + 8])) >= 12
-        ]
+        else [" ".join(words[i : i + 8]) for i in range(0, len(words), 8)]
     )
     for chunk in chunks:
+        if len(chunk) < 6:
+            continue
         found = page.search_for(chunk, clip=clip_rect, quads=True)
         if found:
             quads.extend(found)
-    if not quads and len(words) >= 4:
-        for i in range(0, len(words), 4):
-            sub = " ".join(words[i : i + 4])
-            if len(sub) >= 8:
-                found = page.search_for(sub, clip=clip_rect, quads=True)
-                if found:
-                    quads.extend(found)
+        else:
+            c_words = chunk.split()
+            if len(c_words) >= 4:
+                for j in range(0, len(c_words), 4):
+                    sub = " ".join(c_words[j : j + 4])
+                    if len(sub) >= 6:
+                        sub_found = page.search_for(sub, clip=clip_rect, quads=True)
+                        if sub_found:
+                            quads.extend(sub_found)
     if not quads and fallback_line_bboxes:
         quads = [fitz.Rect(lb).quad for lb in fallback_line_bboxes]
-    return quads
+    return _dedupe_quads(quads)
 
 
 def _add_safe_highlight(

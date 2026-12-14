@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Tuple
 from tqdm import tqdm
 
 from ..models import AuditConfig, PageResult, ParagraphResult
-from ..text_utils import mask_quoted_segments_same_len
+from ..text_utils import mask_quoted_segments_same_len, normalize_unicode
 from .semantic import run_semantic_bge_layer, tfidf_fallback_embeddings
 from .verbatim import (
     extract_spans_from_marked_text,
@@ -43,7 +43,7 @@ def run_plagiarism_check(
                 if fname.startswith("."):
                     continue
                 fpath = Path(root) / fname
-                if fpath.suffix.lower() in (".pdf", ".txt") and fpath.resolve() != input_pdf_resolved:
+                if fpath.suffix.lower() in (".pdf", ".txt", ".docx") and fpath.resolve() != input_pdf_resolved:
                     ref_files.append(fpath)
 
     mode = "external" if ref_files else "self"
@@ -57,6 +57,9 @@ def run_plagiarism_check(
     for p in valid_pages:
         parts, spans, cursor = [], [], 0
         for para in p.paragraphs:
+            norm_text = normalize_unicode(para.text)
+            if norm_text != para.text:
+                para.text = norm_text
             s, e = cursor, cursor + len(para.text)
             spans.append((para, s, e))
             masked = mask_quoted_segments_same_len(para.text)[0] if config.exclude_quotes else para.text

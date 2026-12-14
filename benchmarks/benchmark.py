@@ -104,7 +104,51 @@ def score_rows(rows: List[Row], scorer: str) -> List[float]:
 
         tokenize_fn, _ = get_vietnamese_tokenizer()
         return [compute_stylometry_vn(str(r["text"]), tokenize_fn)[0] for r in rows]
-    raise ValueError(f"Scorer không hỗ trợ: {scorer}")
+    if scorer in ("binoculars", "fastdetect", "ensemble"):
+        from pdf_auditor.ai_detectors.ensemble import run_ai_detectors
+        from pdf_auditor.models import AuditConfig, PageResult, ParagraphResult
+
+        pages: List[PageResult] = []
+        for idx, r in enumerate(rows, start=1):
+            txt = str(r["text"])
+            pa = ParagraphResult(
+                page_num=idx,
+                para_index=1,
+                text=txt,
+                word_count=len(txt.split()),
+                bbox=(0.0, 0.0, 100.0, 100.0),
+            )
+            pages.append(
+                PageResult(
+                    page_num=idx,
+                    page_width=595.0,
+                    page_height=842.0,
+                    full_text=txt,
+                    opening_excerpt=txt[:120],
+                    word_count=pa.word_count,
+                    is_valid=True,
+                    paragraphs=[pa],
+                )
+            )
+        cfg = AuditConfig(
+            pdf_path="benchmark.pdf",
+            enable_sentence_drilldown=False,
+            enable_web_check=False,
+            exclude_quotes=False,
+            exclude_references=False,
+        )
+        run_ai_detectors(pages, cfg)
+        out: List[float] = []
+        for p in pages:
+            pa = p.paragraphs[0]
+            if scorer == "binoculars":
+                out.append(float(pa.bino_ai_prob if pa.bino_ai_prob is not None else 50.0))
+            elif scorer == "fastdetect":
+                out.append(float(pa.fastdetect_ai_prob if pa.fastdetect_ai_prob is not None else 50.0))
+            else:
+                out.append(float(pa.ensemble_ai_prob))
+        return out
+    raise ValueError(f"Scorer không hỗ trợ: {scorer} (hỗ trợ: stylometry, binoculars, fastdetect, ensemble, column:<tên>)")
 
 
 def auroc(labels: List[int], scores: List[float]) -> float:

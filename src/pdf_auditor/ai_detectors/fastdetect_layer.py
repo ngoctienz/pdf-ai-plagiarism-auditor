@@ -133,10 +133,15 @@ def run_fast_detect_and_sentence_layer(
     bino_probs_by_para: Dict[Tuple[int, int], float],
     config: AuditConfig,
     device_str: str,
+    prefix_contexts: Optional[Dict[Tuple[int, int], Tuple[str, str]]] = None,
 ) -> Tuple[Dict[Tuple[int, int], float], str]:
     """
     Chạy Lớp 2 (Fast-DetectGPT chuẩn hóa độ dài 128 token) cho toàn bộ đoạn văn,
     và ngay khi model còn trong VRAM, soi chi tiết cấp Câu cho các đoạn có dấu hiệu AI.
+
+    Khi có `prefix_contexts` (ngữ cảnh đứng trước đoạn ngắn), mô hình chạy forward qua
+    `prefix + own_text` để ổn định phân phối xác suất đầu đoạn, nhưng CHỈ tính điểm trên
+    đúng phần token của `own_text` (không bị pha loãng bởi đoạn kề bên).
     """
     import torch
 
@@ -152,9 +157,55 @@ def run_fast_detect_and_sentence_layer(
                 para_items, desc=f"Lớp 2 [Fast-DetectGPT: {model_used.split('/')[-1]}]", unit="đoạn"
             ):
                 key = (para.page_num, para.para_index)
-                if text in _cache:
-                    scores[key] = _cache[text]
+                ctx_pair = prefix_contexts.get(key) if prefix_contexts else None
+                cache_key = f"CTX::{ctx_pair[0]}|||{ctx_pair[1]}" if ctx_pair else text
+                if cache_key in _cache:
+                    scores[key] = _cache[cache_key]
                     continue
+
+                if ctx_pair and ctx_pair[0] and ctx_pair[1]:
+                    prefix_txt, own_txt = ctx_pair
+                    own_ids = tokenizer(
+                        own_txt, return_tensors="pt", add_special_tokens=False, truncation=True, max_length=320
+                    )["input_ids"]
+                    max_prefix = max(0, config.fastdetect_max_tokens - int(own_ids.shape[1]) - 4)
+                    pref_ids = (
+                        tokenizer(
+                            prefix_txt + "\n\n",
+                            return_tensors="pt",
+                            truncation=True,
+                            max_length=max_prefix,
+                        )["input_ids"]
+                        if max_prefix >= 16
+                        else torch.empty((1, 0), dtype=own_ids.dtype)
+                    )
+                    ctx_len = int(pref_ids.shape[1])
+                    input_ids = torch.cat([pref_ids, own_ids], dim=1).to(model_device)
+                    if int(own_ids.shape[1]) < 8 or int(input_ids.shape[1]) < 10:
+                        scores[key] = 0.0
+                        continue
+                    try:
+                        out = model(input_ids=input_ids, use_cache=False)
+                        start_idx = max(0, ctx_len - 1) if ctx_len > 0 else 0
+                        lbl_start = ctx_len if ctx_len > 0 else 1
+                        scores[key] = compute_fast_detect_gpt_windowed(
+                            out.logits[:, start_idx:-1, :],
+                            input_ids[:, lbl_start:],
+                            config.fastdetect_window_tokens,
+                        )
+                    except RuntimeError as exc:
+                        if "out of memory" in str(exc).lower() and device_str == "cuda":
+                            torch.cuda.empty_cache()
+                            short_ids = own_ids[:, :256].to(model_device)
+                            out = model(input_ids=short_ids, use_cache=False)
+                            scores[key] = compute_fast_detect_gpt_windowed(
+                                out.logits[:, :-1, :], short_ids[:, 1:], config.fastdetect_window_tokens
+                            )
+                        else:
+                            raise
+                    _cache[cache_key] = scores[key]
+                    continue
+
                 enc = tokenizer(text, return_tensors="pt", truncation=True, max_length=config.fastdetect_max_tokens)
                 input_ids = enc["input_ids"].to(model_device)
                 if input_ids.shape[1] < 8:
@@ -175,7 +226,7 @@ def run_fast_detect_and_sentence_layer(
                         )
                     else:
                         raise
-                _cache[text] = scores[key]
+                _cache[cache_key] = scores[key]
 
             # Soi chi tiết cấp Câu (Sentence-level) cho các đoạn có khả năng AI >= 55%
             if config.enable_sentence_drilldown:
