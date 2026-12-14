@@ -80,6 +80,7 @@ DASHBOARD_CSS = """
   .web-sources-box a { color:#c2410c; }
   .tips-box ul,.plag-sources-box ul,.sem-sources-box ul,.web-sources-box ul { margin:4px 0 0; padding-left:18px; }
   .hidden { display:none !important; }
+  .disclaimer { background:#fffbeb; border:1px solid #fde68a; color:#92400e; border-radius:12px; padding:12px 16px; margin:18px 0 0; font-size:13px; line-height:1.55; }
   details.skipped-box { background:#fff; border:1px solid var(--border); border-radius:var(--radius); padding:14px 18px; }
   details.skipped-box summary { cursor:pointer; font-weight:700; }
   .empty-state { text-align:center; padding:32px; color:var(--muted); background:#fff; border:1px dashed #cbd5e1; border-radius:var(--radius); }

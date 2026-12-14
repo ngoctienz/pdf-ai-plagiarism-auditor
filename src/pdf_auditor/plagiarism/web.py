@@ -143,7 +143,7 @@ def run_web_plagiarism_layer(valid_pages: List[PageResult], config: AuditConfig)
             if not body or not href:
                 continue
             sim, longest_c = compute_sentence_snippet_similarity(sent, body)
-            if sim >= config.web_min_similarity or longest_c >= 42:
+            if sim >= config.web_min_similarity or (longest_c >= 42 and sim >= 40.0):
                 if best_match is None or sim > best_match.similarity_pct:
                     best_match = WebPlagiarismMatch(
                         url=href,

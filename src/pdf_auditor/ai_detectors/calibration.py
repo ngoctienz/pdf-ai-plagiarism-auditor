@@ -50,20 +50,25 @@ def compute_ensemble_metrics(
 
     weighted_parts: List[Tuple[float, float]] = []
     votes, active, strong_single = 0, 0, False
+    neural_votes, neural_active = 0, 0
 
     if bino_prob is not None:
         weighted_parts.append((bino_prob, 0.45))
         active += 1
+        neural_active += 1
         if bino_prob >= config.bino_vote_prob:
             votes += 1
+            neural_votes += 1
         if bino_prob >= config.bino_strong_prob:
             strong_single = True
 
     if fd_prob is not None:
         weighted_parts.append((fd_prob, 0.40))
         active += 1
+        neural_active += 1
         if fd_prob >= config.fastdetect_vote_prob:
             votes += 1
+            neural_votes += 1
         if fd_prob >= config.fastdetect_strong_prob:
             strong_single = True
 
@@ -80,7 +85,14 @@ def compute_ensemble_metrics(
 
     ensemble = round(sum(p * w for p, w in weighted_parts) / sum(w for _, w in weighted_parts), 1)
     min_votes_high = 2 if active >= 2 else 1
-    if ensemble >= config.ai_high_threshold and votes >= min_votes_high:
+    # Mức "cao" cần ít nhất một lớp neural đồng thuận: heuristic văn phong
+    # đơn độc (khi không có GPU/model) không đủ căn cứ gắn cờ đỏ.
+    if (
+        ensemble >= config.ai_high_threshold
+        and votes >= min_votes_high
+        and neural_active > 0
+        and neural_votes >= 1
+    ):
         level = "high"
     elif ensemble >= config.ai_medium_threshold or strong_single:
         level = "medium"

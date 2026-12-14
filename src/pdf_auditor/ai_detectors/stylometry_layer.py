@@ -23,6 +23,26 @@ def get_vietnamese_tokenizer() -> Tuple[Callable[[str], str], str]:
         return (lambda s: s), "Stylometry-VN (basic-fallback)"
 
 
+# Cụm nối rất phổ biến trong văn học thuật tiếng Việt: chỉ tính trọng số thấp
+# để tránh báo động giả với bài viết trang trọng của con người.
+_WEAK_CLICHES = {
+    "ngoài ra,", "bên cạnh đó,", "nhìn chung,", "không chỉ", "mà còn",
+    "qua đó,", "nhờ đó,", "tóm lại,", "thêm vào đó,", "hơn thế nữa,",
+}
+_MEDIUM_CLICHES = {
+    "trong bối cảnh", "có thể thấy rằng", "điều này cho thấy",
+    "cần lưu ý rằng", "tổng kết lại", "nhằm mục đích", "đảm bảo tính",
+}
+
+
+def _cliche_weight(phrase: str) -> float:
+    if phrase in _WEAK_CLICHES:
+        return 0.3
+    if phrase in _MEDIUM_CLICHES:
+        return 0.6
+    return 1.0
+
+
 def compute_stylometry_vn(text: str, vi_tokenize_fn: Any) -> Tuple[float, float, float, int, List[str]]:
     """
     Tính điểm Stylometry tiếng Việt dựa trên 3 đặc trưng:
@@ -62,19 +82,23 @@ def compute_stylometry_vn(text: str, vi_tokenize_fn: Any) -> Tuple[float, float,
         ttr_ai = max(0.0, min(100.0, (0.80 - ttr_val) / 0.28 * 100.0))
 
     low_text = text.lower()
-    cliche_hits = 0
+    weighted_hits = 0.0
     matched_cliches: List[str] = []
     for phrase in VN_AI_CLICHES:
         cnt = low_text.count(phrase)
         if cnt > 0:
-            cliche_hits += cnt
+            weighted_hits += cnt * _cliche_weight(phrase)
             matched_cliches.append(phrase)
+    cliche_hits = int(round(weighted_hits))
 
-    cliche_per_100w = (cliche_hits / max(1, count_words(text))) * 100.0
-    cliche_ai = max(5.0, min(100.0, 5.0 + cliche_per_100w * 26.0))
+    cliche_per_100w = (weighted_hits / max(1, count_words(text))) * 100.0
+    cliche_ai = max(5.0, min(100.0, 5.0 + cliche_per_100w * 18.0))
 
-    stylo_prob = round(0.35 * burst_ai + 0.25 * ttr_ai + 0.40 * cliche_ai, 1)
-    return stylo_prob, round(std_l, 2), round(ttr_val, 3), cliche_hits, matched_cliches
+    stylo_prob = 0.35 * burst_ai + 0.25 * ttr_ai + 0.40 * cliche_ai
+    # Đoạn quá ít câu: burstiness/TTR thiếu tin cậy, kéo điểm về vùng trung tính.
+    if len(sent_lengths) < 3:
+        stylo_prob = 0.5 * stylo_prob + 0.5 * 45.0
+    return round(stylo_prob, 1), round(std_l, 2), round(ttr_val, 3), cliche_hits, matched_cliches
 
 
 def build_edit_suggestions(para: ParagraphResult) -> List[str]:

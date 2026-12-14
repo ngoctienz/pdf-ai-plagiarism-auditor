@@ -101,7 +101,7 @@ def generate_annotated_pdf(
       - Đỏ nhạt: AI mức cao
       - Vàng nhạt: AI mức trung bình
       - Tím nhạt: Copy nguyên văn (CopyDetect)
-      - Xanh dương nhạt: Paraphrase / trùng ý (BGE-M3)
+      - Xanh dương nhạt: Paraphrase / trùng ý (ngữ nghĩa)
       - Cam nhạt: Trùng nguồn Internet (Tầng 4C)
     """
     del config  # Reserved for future visual styling options
@@ -109,7 +109,7 @@ def generate_annotated_pdf(
     page_map = {p.page_num: p for p in pages if p.is_valid}
 
     try:
-        for idx in tqdm(range(len(doc)), desc="Xuất PDF tô màu chuẩn thương mại", unit="trang"):
+        for idx in tqdm(range(len(doc)), desc="Xuất PDF tô màu", unit="trang"):
             p_res = page_map.get(idx + 1)
             if p_res is None:
                 continue
@@ -165,7 +165,7 @@ def generate_annotated_pdf(
                     sm = para.semantic_matches[0]
                     p_quads = locate_text_quads(pdf_page, para.text, para.bbox, para.line_bboxes)
                     comment = (
-                        f"[PARAPHRASE / NGỮ NGHĨA — BGE-M3]\n"
+                        f"[PARAPHRASE / NGỮ NGHĨA]\n"
                         f"• Trùng ý với: {sm.source_label}\n"
                         f"• Độ tương đồng Cosine: {sm.similarity_pct:.1f}%\n"
                         f"• Tham chiếu: \"{sm.matched_excerpt[:150]}\""
@@ -176,7 +176,7 @@ def generate_annotated_pdf(
                         para.line_bboxes,
                         COLOR_PDF_PARAPHRASE,
                         0.42,
-                        f"Paraphrase BGE-M3 ({sm.similarity_pct:.1f}%)",
+                        f"Paraphrase ngữ nghĩa ({sm.similarity_pct:.1f}%)",
                         "Semantic Paraphrase",
                         comment,
                     )

@@ -17,7 +17,7 @@ from ..constants import (
 )
 from ..models import AuditConfig, ParagraphResult, SentenceScore
 from ..runtime import cleanup_vram, purge_hf_model_cache
-from ..text_utils import count_words
+from ..text_utils import analysis_text, count_words
 from .calibration import fastdetect_score_to_prob
 
 
@@ -186,7 +186,8 @@ def run_fast_detect_and_sentence_layer(
                 ]
                 if suspect_paras:
                     for para in tqdm(suspect_paras, desc="Soi chi tiết cấp Câu (đoạn nghi AI)", unit="đoạn"):
-                        sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(para.text) if count_words(s) >= 8]
+                        scan = analysis_text(para.text, config.exclude_quotes)
+                        sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(scan) if count_words(s) >= 8]
                         scored_sents: List[SentenceScore] = []
                         for s in sents:
                             enc_s = tokenizer(s, return_tensors="pt", truncation=True, max_length=192)

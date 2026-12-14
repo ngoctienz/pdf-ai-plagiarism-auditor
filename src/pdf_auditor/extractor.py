@@ -1,4 +1,4 @@
-"""Module 1: Trích xuất nội dung PDF thông minh & lọc nhiễu chuẩn Turnitin."""
+"""Module 1: Trích xuất nội dung PDF & lọc nhiễu, loại trừ trích dẫn/TLTK."""
 
 from __future__ import annotations
 

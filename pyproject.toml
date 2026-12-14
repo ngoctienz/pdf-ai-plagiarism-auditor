@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pdf-ai-plagiarism-auditor"
-version = "3.0.0"
-description = "Hệ thống Kiểm tra AI & Đạo văn Tiếng Việt 4 lớp chuẩn thương mại cho tài liệu PDF (tối ưu Google Colab T4 GPU)"
+version = "3.0.1"
+description = "Công cụ hỗ trợ sàng lọc AI & đạo văn tiếng Việt cho tài liệu PDF (tối ưu Google Colab T4 GPU; kết quả mang tính tham khảo)"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -37,8 +37,8 @@ classifiers = [
 ]
 
 dependencies = [
-    "PyMuPDF>=1.24.0",
-    "numpy>=1.24.0",
+    "PyMuPDF>=1.24.0,<2.0",
+    "numpy>=1.24.0,<3.0",
     "tqdm>=4.66.0",
 ]
 
@@ -52,8 +52,8 @@ full = [
     "accelerate>=0.33.0",
     "sentencepiece>=0.2.0",
     "einops>=0.7.0",
-    "pandas>=2.0.0",
-    "torch>=2.1.0",
+    "pandas>=2.0.0,<3.0",
+    "torch>=2.1.0,<3.0",
 ]
 colab = [
     "copydetect>=0.5.0",

@@ -1,4 +1,4 @@
-"""Tiện ích chuẩn hóa văn bản, che trích dẫn ngoặc kép & lọc nhiễu chuẩn Turnitin."""
+"""Tiện ích chuẩn hóa văn bản, che trích dẫn ngoặc kép & lọc nhiễu tài liệu."""
 
 from __future__ import annotations
 
@@ -51,6 +51,18 @@ def mask_quoted_segments_same_len(text: str) -> Tuple[str, int]:
 
     masked = QUOTED_SPAN_RE.sub(_repl, text)
     return masked, count
+
+
+def analysis_text(text: str, exclude_quotes: bool = True) -> str:
+    """Văn bản dùng để chấm điểm: che trích dẫn ngoặc kép nếu được bật.
+
+    Mọi lớp phân tích (AI, ngữ nghĩa, nguyên văn, web) phải dùng hàm này
+    để tùy chọn loại trừ trích dẫn có hiệu lực nhất quán. Văn bản gốc vẫn
+    được giữ nguyên cho hiển thị/tô màu.
+    """
+    if not exclude_quotes:
+        return text
+    return mask_quoted_segments_same_len(text)[0]
 
 
 def is_caption_block(text: str) -> bool:

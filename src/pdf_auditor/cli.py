@@ -13,7 +13,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
     """Phân tích tham số dòng lệnh và trả về đối tượng `AuditConfig`."""
     p = argparse.ArgumentParser(
         prog="pdf-auditor",
-        description="Hệ thống Kiểm tra AI & Đạo văn Tiếng Việt v3.0 chuẩn thương mại.",
+        description="Công cụ hỗ trợ sàng lọc AI & đạo văn tiếng Việt cho PDF (kết quả mang tính tham khảo).",
     )
     p.add_argument("--pdf", required=True, help="Đường dẫn tới file PDF cần kiểm tra.")
     p.add_argument("--ref-dir", default=None, help="Thư mục tài liệu tham khảo (.pdf/.txt) để đối chiếu đạo văn.")
@@ -24,7 +24,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
     p.add_argument("--semantic-threshold", type=float, default=0.85, help="Ngưỡng Cosine BGE-M3 bắt Paraphrase.")
     p.add_argument("--batch-size", type=int, default=8, help="Kích thước batch khi chạy embedding BGE-M3.")
     p.add_argument("--web-max-queries", type=int, default=25, help="Số câu tối đa quét nguồn Internet (Tầng 4C).")
-    p.add_argument("--no-web-check", action="store_true", help="Tắt kiểm tra nguồn Internet (Tầng 4C).")
+    p.add_argument(
+        "--web-check",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Bật quét nguồn Internet (Tầng 4C). Mặc định tắt vì câu trích từ tài liệu "
+        "sẽ được gửi tới DuckDuckGo/Wikipedia. Dùng --no-web-check để tắt tường minh.",
+    )
     p.add_argument("--no-exclude-quotes", action="store_true", help="Không loại trừ trích dẫn trong ngoặc kép.")
     p.add_argument("--no-exclude-references", action="store_true", help="Không loại trừ mục Tài liệu tham khảo / Phụ lục.")
     p.add_argument("--no-sentence-drilldown", action="store_true", help="Tắt soi chi tiết cấp câu cho đoạn nghi AI.")
@@ -34,6 +40,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
     p.add_argument("--mock-ai", action="store_true", help="Chế độ mô phỏng nhanh không cần GPU / tải model.")
 
     a = p.parse_args(argv)
+    try:
+        return _build_config(a)
+    except ValueError as exc:
+        p.error(str(exc))
+
+
+def _build_config(a: argparse.Namespace) -> AuditConfig:
     return AuditConfig(
         pdf_path=a.pdf,
         ref_dir=a.ref_dir,
@@ -44,7 +57,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
         semantic_threshold=a.semantic_threshold,
         batch_size=a.batch_size,
         web_max_queries=a.web_max_queries,
-        enable_web_check=not a.no_web_check,
+        enable_web_check=a.web_check,
         exclude_quotes=not a.no_exclude_quotes,
         exclude_references=not a.no_exclude_references,
         enable_sentence_drilldown=not a.no_sentence_drilldown,
@@ -57,5 +70,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Điểm khởi chạy CLI chính (`pdf-auditor` hoặc `python -m pdf_auditor`)."""
-    run_pipeline(parse_args(argv))
+    try:
+        run_pipeline(parse_args(argv))
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"❌ Lỗi: {exc}")
+        return 2
     return 0

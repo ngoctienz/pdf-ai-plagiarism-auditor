@@ -17,13 +17,14 @@ class AuditConfig:
     noise_t: int = 25
     guarantee_t: int = 25
 
-    # Loại trừ thông minh chuẩn Turnitin
+    # Loại trừ trích dẫn / tài liệu tham khảo
     exclude_quotes: bool = True
     exclude_references: bool = True
     enable_sentence_drilldown: bool = True
 
-    # Tầng 4C — Quét nguồn Internet miễn phí
-    enable_web_check: bool = True
+    # Tầng 4C — Quét nguồn Internet (mặc định TẮT vì câu trích từ tài liệu
+    # sẽ được gửi tới DuckDuckGo/Wikipedia; chỉ bật khi người dùng đồng ý)
+    enable_web_check: bool = False
     web_max_queries: int = 25
     web_min_similarity: float = 55.0  # % khớp token tối thiểu để ghi nhận trùng Web
 
@@ -42,7 +43,7 @@ class AuditConfig:
 
     # Ngưỡng Lớp 3 (Stylometry tiếng Việt)
     stylometry_vote_prob: float = 65.0
-    stylometry_strong_prob: float = 85.0
+    stylometry_strong_prob: float = 90.0
 
     # Ngưỡng tổng hợp Ensemble AI
     ai_high_threshold: float = 75.0    # >= 75% VÀ >= 2/3 lớp
@@ -61,6 +62,37 @@ class AuditConfig:
     skip_ai: bool = False
     skip_plagiarism: bool = False
     mock_ai: bool = False
+
+    def __post_init__(self) -> None:
+        """Kiểm tra tính hợp lệ của cấu hình, báo lỗi rõ thay vì chạy sai lặng lẽ."""
+        if not self.pdf_path:
+            raise ValueError("pdf_path không được để trống.")
+        if self.min_words <= 0:
+            raise ValueError("min_words phải > 0.")
+        if self.noise_t <= 0 or self.guarantee_t < self.noise_t:
+            raise ValueError("Cần 0 < noise_t <= guarantee_t.")
+        if not 0.0 < self.semantic_threshold <= 1.0:
+            raise ValueError("semantic_threshold phải nằm trong (0, 1].")
+        if self.batch_size <= 0 or self.web_max_queries < 0:
+            raise ValueError("batch_size phải > 0 và web_max_queries phải >= 0.")
+        if not 0.0 <= self.web_min_similarity <= 100.0:
+            raise ValueError("web_min_similarity phải nằm trong [0, 100].")
+        for name in (
+            "bino_vote_prob", "bino_strong_prob", "fastdetect_vote_prob",
+            "fastdetect_strong_prob", "stylometry_vote_prob",
+            "stylometry_strong_prob", "ai_high_threshold",
+            "ai_medium_threshold", "plagiarism_para_pct_threshold",
+        ):
+            if not 0.0 <= getattr(self, name) <= 100.0:
+                raise ValueError(f"{name} phải nằm trong [0, 100].")
+        if self.ai_medium_threshold > self.ai_high_threshold:
+            raise ValueError("ai_medium_threshold không được lớn hơn ai_high_threshold.")
+        if self.device not in ("auto", "cuda", "cpu"):
+            raise ValueError("device phải là 'auto', 'cuda' hoặc 'cpu'.")
+        if self.fastdetect_window_tokens <= 0 or self.fastdetect_max_tokens <= 0:
+            raise ValueError("fastdetect_window_tokens/max_tokens phải > 0.")
+        if self.max_para_chars <= 0 or self.plagiarism_min_span_chars <= 0:
+            raise ValueError("max_para_chars và plagiarism_min_span_chars phải > 0.")
 
 
 @dataclass

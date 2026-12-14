@@ -27,7 +27,7 @@ CSV_HEADERS = [
     "Muc_do_AI",
     "CopyDetect_%",
     "Nguon_CopyDetect",
-    "BGE_M3_Semantic_%",
+    "Semantic_%",
     "Nguon_Paraphrase",
     "Web_Plag_%",
     "Nguon_Web_URL",
@@ -36,13 +36,26 @@ CSV_HEADERS = [
 ]
 
 
+def _safe_cell(value):
+    """Chống CSV formula injection khi mở bằng Excel/Sheets."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def generate_csv_report(pages: List[PageResult], output_csv_path: str) -> str:
     """Ghi báo cáo chi tiết từng trang và từng đoạn văn ra file CSV."""
     os.makedirs(os.path.dirname(os.path.abspath(output_csv_path)), exist_ok=True)
     ai_lbl = {"high": "Cao (Do)", "medium": "Trung binh (Vang)", "low": "An toan"}
 
     with open(output_csv_path, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.writer(f)
+        _raw_writer = csv.writer(f)
+
+        class _SafeWriter:
+            def writerow(self, row):
+                _raw_writer.writerow([_safe_cell(c) for c in row])
+
+        writer = _SafeWriter()
         writer.writerow(CSV_HEADERS)
         for p in pages:
             if not p.is_valid:

@@ -13,6 +13,7 @@ import numpy as np
 from ..constants import MODEL_EMBEDDING_SEMANTIC
 from ..models import AuditConfig, PageResult, SemanticMatch
 from ..runtime import cleanup_vram, ensure_safe_hf_cache, purge_hf_model_cache, resolve_device
+from ..text_utils import analysis_text
 
 
 def tfidf_fallback_embeddings(texts: List[str]) -> np.ndarray:
@@ -53,7 +54,7 @@ def run_semantic_bge_layer(
     if not all_paras or (mode == "self" and len(valid_pages) < 2) or (mode == "external" and not ref_chunks):
         return "skipped"
 
-    target_texts = [pa.text[:2500] for pa in all_paras]
+    target_texts = [analysis_text(pa.text, config.exclude_quotes)[:2500] for pa in all_paras]
     ref_texts = [rc["text"] for rc in ref_chunks] if mode == "external" else []
     target_embs, ref_embs = None, None
     engine_used = MODEL_EMBEDDING_SEMANTIC
@@ -125,11 +126,18 @@ def run_semantic_bge_layer(
     if target_embs is None or ref_embs is None or ref_embs.shape[0] == 0:
         return engine_used
 
-    sim_matrix = np.matmul(target_embs, ref_embs.T)
     threshold = config.semantic_threshold
 
+    # Tính tương đồng theo khối hàng để tránh ma trận N x M khổng lồ trong RAM.
+    def _sim_rows(start: int, stop: int) -> np.ndarray:
+        return np.matmul(target_embs[start:stop], ref_embs.T)
+
+    chunk = 256
+    sim_block = _sim_rows(0, min(chunk, len(all_paras)))
     for i, para in enumerate(all_paras):
-        row = sim_matrix[i]
+        if i > 0 and i % chunk == 0:
+            sim_block = _sim_rows(i, min(i + chunk, len(all_paras)))
+        row = sim_block[i % chunk]
         candidates: List[Tuple[float, str, str]] = []
         if mode == "self":
             for j, other in enumerate(all_paras):

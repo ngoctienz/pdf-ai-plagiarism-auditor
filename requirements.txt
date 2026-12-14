@@ -1,8 +1,8 @@
 # Core PDF & numerical processing
-PyMuPDF>=1.24.0
-numpy>=1.24.0
+PyMuPDF>=1.24.0,<2.0
+numpy>=1.24.0,<3.0
 tqdm>=4.66.0
-pandas>=2.0.0
+pandas>=2.0.0,<3.0
 
 # Vietnamese NLP & Plagiarism Detection (Layers 3, 4A, 4B, 4C)
 pyvi>=0.1.1

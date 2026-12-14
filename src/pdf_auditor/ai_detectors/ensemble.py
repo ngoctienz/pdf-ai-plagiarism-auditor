@@ -11,7 +11,7 @@ from tqdm import tqdm
 from ..constants import SENTENCE_SPLIT_RE, VN_AI_CLICHES
 from ..models import AuditConfig, PageResult, ParagraphResult, SentenceScore
 from ..runtime import cleanup_vram, ensure_safe_hf_cache, resolve_device
-from ..text_utils import count_words
+from ..text_utils import analysis_text, count_words
 from .binoculars_layer import run_binoculars_layer
 from .calibration import compute_ensemble_metrics
 from .fastdetect_layer import run_fast_detect_and_sentence_layer
@@ -34,14 +34,14 @@ def run_mock_neural_ai(
             bino_scores[key] = round(0.79 + 0.04 * h, 4)
             fd_scores[key] = round(2.35 + 0.55 * h, 4)
             if config.enable_sentence_drilldown:
-                sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(para.text) if count_words(s) >= 8]
+                sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(text) if count_words(s) >= 8]
                 if sents:
                     para.flagged_sentences = [SentenceScore(text=sents[0], ai_prob=86.5)]
         elif hits == 2:
             bino_scores[key] = round(0.88 + 0.03 * h, 4)
             fd_scores[key] = round(1.55 + 0.30 * h, 4)
             if config.enable_sentence_drilldown:
-                sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(para.text) if count_words(s) >= 8]
+                sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(text) if count_words(s) >= 8]
                 if sents:
                     para.flagged_sentences = [SentenceScore(text=sents[0], ai_prob=67.0)]
         else:
@@ -70,8 +70,11 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
     if not valid_pages:
         return [], "skipped"
 
+    # Che trích dẫn ngoặc kép (nếu bật) trước khi chấm AI ở cả 3 lớp.
     para_items: List[Tuple[ParagraphResult, str]] = [
-        (para, para.text[: config.max_para_chars]) for p in valid_pages for para in p.paragraphs
+        (para, analysis_text(para.text, config.exclude_quotes)[: config.max_para_chars])
+        for p in valid_pages
+        for para in p.paragraphs
     ]
     print(f"\n🔍 Chấm điểm AI 3 lớp tiếng Việt trên {len(para_items)} đoạn văn ({len(valid_pages)} trang hợp lệ)...")
 
@@ -86,33 +89,43 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
         fd_model_used = "SeaLLMs-v3-1.5B (Mock)"
         active_models.extend(["Binoculars Qwen2.5-1.5B (Mock)", "Fast-DetectGPT SeaLLMs-v3 (Mock)"])
     else:
-        import torch
+        try:
+            import torch
+        except ImportError:
+            # Cài đặt tối thiểu (không PyTorch): hạ xuống Stylometry thay vì crash.
+            print(
+                "⚠️  Chưa cài PyTorch -> bỏ qua Lớp 1 & 2 (neural), "
+                "chỉ chấm Stylometry. Cài bản đầy đủ: pip install -e \".[full]\""
+            )
+            torch = None  # type: ignore[assignment]
 
-        device_str = resolve_device(config.device)
-        if device_str == "cuda":
+        device_str = resolve_device(config.device) if torch is not None else "cpu"
+        if torch is not None and device_str == "cuda":
             gpu_name = torch.cuda.get_device_name(0)
             vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
             print(f"🖥️  GPU sẵn sàng: {gpu_name} ({vram_gb:.1f} GB VRAM)")
             os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-        else:
+        elif torch is not None:
             print("🖥️  Đang chạy trên CPU.")
 
-        ensure_safe_hf_cache()
-        cleanup_vram("Khởi tạo")
+        if torch is not None:
+            ensure_safe_hf_cache()
+            cleanup_vram("Khởi tạo")
 
-        # Lớp 1: Binoculars
-        bino_scores, bino_probs_map, bino_ok = run_binoculars_layer(para_items, config, device_str)
-        if bino_ok:
-            active_models.append("Binoculars (Qwen2.5-1.5B)")
+            # Lớp 1: Binoculars
+            bino_scores, bino_probs_map, bino_ok = run_binoculars_layer(para_items, config, device_str)
+            if bino_ok:
+                active_models.append("Binoculars (Qwen2.5-1.5B)")
 
-        # Lớp 2: Fast-DetectGPT + Soi cấp câu
-        try:
-            fd_scores, fd_model_used = run_fast_detect_and_sentence_layer(
-                para_items, bino_probs_map, config, device_str
-            )
-            active_models.append(f"Fast-DetectGPT ({fd_model_used.split('/')[-1]})")
-        except Exception as exc:
-            print(f"⚠️  Lỗi Lớp 2 (Fast-DetectGPT): {exc}")
+            # Lớp 2: Fast-DetectGPT + Soi cấp câu
+            try:
+                fd_scores, fd_model_used = run_fast_detect_and_sentence_layer(
+                    para_items, bino_probs_map, config, device_str
+                )
+                if fd_scores:
+                    active_models.append(f"Fast-DetectGPT ({fd_model_used.split('/')[-1]})")
+            except Exception as exc:
+                print(f"⚠️  Lỗi Lớp 2 (Fast-DetectGPT): {exc}")
 
     # Lớp 3: Stylometry tiếng Việt (0 GB VRAM)
     tokenize_fn, stylo_label = get_vietnamese_tokenizer()

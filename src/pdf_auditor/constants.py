@@ -26,7 +26,7 @@ COLOR_PDF_PARAPHRASE: Tuple[float, float, float] = (0.68, 0.86, 1.00)  # Xanh d�
 COLOR_PDF_WEB_PLAG: Tuple[float, float, float] = (1.00, 0.81, 0.58)    # Cam nhạt: Trùng nguồn Internet (4C)
 
 # ==============================================================================
-# Biểu thức chính quy lọc nhiễu chuẩn Turnitin & tách câu tiếng Việt
+# Biểu thức chính quy lọc nhiễu tài liệu & tách câu tiếng Việt
 # ==============================================================================
 
 CAPTION_RE = re.compile(

@@ -16,6 +16,21 @@ def _fmt(val: Optional[float], suffix: str = "%", digits: int = 1) -> str:
     return "—" if val is None else f"{val:.{digits}f}{suffix}"
 
 
+def _safe_href(url: str) -> str:
+    """Chỉ cho phép liên kết http/https trong báo cáo (chặn javascript: v.v.)."""
+    u = (url or "").strip()
+    return html_lib.escape(u) if u.lower().startswith(("http://", "https://")) else "#"
+
+
+def _semantic_label(engine: str) -> str:
+    e = (engine or "").lower()
+    if "tfidf" in e:
+        return "TF-IDF dự phòng"
+    if e in ("skipped", "failed", ""):
+        return "Ngữ nghĩa"
+    return "BGE-M3"
+
+
 def _svg_donut(pct: float, color: str) -> str:
     p = max(0.0, min(100.0, pct))
     r, c = 28, 2 * math.pi * 28
@@ -188,13 +203,13 @@ def _render_paragraph_card(pa: ParagraphResult) -> str:
         f'Fast-DetectGPT: <b>{_fmt(pa.fastdetect_raw_score, "", 3)}</b> ({_fmt(pa.fastdetect_ai_prob)}) · '
         f'Stylometry: <b>{_fmt(pa.stylometry_ai_prob)}</b> '
         f'[Burst={pa.burstiness_std:.1f}, TTR={pa.ttr_value:.2f}, Từ nối={pa.cliche_hits}] · '
-        f'BGE-M3: <b>{pa.semantic_max_pct:.1f}%</b>'
+        f'Ngữ nghĩa: <b>{pa.semantic_max_pct:.1f}%</b>'
     )
 
     extras = ""
     if pa.edit_suggestions:
         tips_li = "".join(f"<li>{html_lib.escape(t)}</li>" for t in pa.edit_suggestions)
-        extras += f'<div class="tips-box"><strong>💡 Gợi ý chỉnh sửa nhanh để giảm điểm AI:</strong><ul>{tips_li}</ul></div>'
+        extras += f'<div class="tips-box"><strong>💡 Gợi ý cải thiện văn phong & tính minh bạch:</strong><ul>{tips_li}</ul></div>'
     if pa.is_plagiarized and pa.plagiarism_matches:
         lis = "".join(
             f'<li><b>{html_lib.escape(m.source_label)}</b>: <em>“{html_lib.escape(m.matched_text[:150])}”</em></li>'
@@ -207,10 +222,10 @@ def _render_paragraph_card(pa: ParagraphResult) -> str:
             f'<em>“{html_lib.escape(sm.matched_excerpt[:160])}”</em></li>'
             for sm in pa.semantic_matches[:3]
         )
-        extras += f'<div class="sem-sources-box"><strong>🔵 Nguồn trùng ý / Paraphrase (BGE-M3):</strong><ul>{lis}</ul></div>'
+        extras += f'<div class="sem-sources-box"><strong>🔵 Nguồn trùng ý / Paraphrase (ngữ nghĩa):</strong><ul>{lis}</ul></div>'
     if pa.is_web_plagiarized and pa.web_matches:
         lis = "".join(
-            f'<li><a href="{html_lib.escape(wm.url)}" target="_blank" rel="noopener noreferrer">'
+            f'<li><a href="{_safe_href(wm.url)}" target="_blank" rel="noopener noreferrer">'
             f'<b>{html_lib.escape(wm.title)}</b></a> '
             f'(khớp <b>{wm.similarity_pct:.1f}%</b>): <em>“{html_lib.escape(wm.snippet[:160])}”</em></li>'
             for wm in pa.web_matches[:3]
@@ -268,7 +283,12 @@ def _render_page_cards(valid_pages: List[PageResult]) -> Tuple[str, str]:
     return "".join(page_cards), "".join(page_opts)
 
 
-def generate_html_report(pages: List[PageResult], summary: AuditSummary, output_html_path: str) -> str:
+def generate_html_report(
+    pages: List[PageResult],
+    summary: AuditSummary,
+    output_html_path: str,
+    semantic_threshold: float = 0.85,
+) -> str:
     """Tạo file Dashboard HTML tương tác đầy đủ (KPI, biểu đồ, lọc đa tầng, gợi ý sửa)."""
     valid_pages = [p for p in pages if p.is_valid]
     skipped_pages = [p for p in pages if not p.is_valid]
@@ -290,14 +310,14 @@ def generate_html_report(pages: List[PageResult], summary: AuditSummary, output_
 <html lang="vi">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Báo cáo Kiểm tra AI &amp; Đạo văn v3.0 — {html_lib.escape(summary.pdf_filename)}</title>
+<title>Báo cáo Sàng lọc AI &amp; Đạo văn v3.0.1 — {html_lib.escape(summary.pdf_filename)}</title>
 <style>
 {DASHBOARD_CSS}
 </style>
 </head>
 <body>
 <header class="topbar"><div class="container">
-  <div class="brand">Vietnamese Commercial-Grade 4-Layer AI &amp; 3-Tier Plagiarism Audit Report v3.0</div>
+  <div class="brand">Vietnamese AI &amp; Plagiarism Screening Report v3.0.1</div>
   <h1>{html_lib.escape(summary.pdf_filename)}</h1>
   <div class="meta-line">
     <span>🕒 {html_lib.escape(summary.scan_time)} ({summary.elapsed_seconds}s)</span>
@@ -306,10 +326,15 @@ def generate_html_report(pages: List[PageResult], summary: AuditSummary, output_
     <span>❝❞ Đã loại trừ: {summary.excluded_quotes_total} trích dẫn ngoặc kép</span>
   </div>
 </div></header>
+<div class="container"><div class="disclaimer">⚠️ <strong>Kết quả chỉ để sàng lọc, không phải bằng chứng.</strong>
+Điểm AI là chỉ số heuristic chưa được hiệu chuẩn trên tập dữ liệu tiếng Việt có nhãn; văn bản người viết trang trọng,
+văn dịch hoặc văn kỹ thuật có thể bị gắn cờ nhầm (dương tính giả), và văn AI đã chỉnh sửa có thể lọt lưới.
+Không dùng báo cáo này làm căn cứ duy nhất để kết luận gian lận học thuật — cần đối chiếu bản nháp, nguồn trích dẫn
+và trao đổi trực tiếp với tác giả.</div></div>
 
 <main class="container main">
   <section class="kpi-grid">
-    <div class="card kpi-card"><div><div class="kpi-label">Tổng thể Nghi ngờ AI</div>
+    <div class="card kpi-card"><div><div class="kpi-label">Điểm AI trung bình (trọng số từ)</div>
       <div class="kpi-value" style="color:{ai_val_color}">{summary.overall_ai_pct:.1f}%</div>
       <div class="kpi-sub">🔴 {summary.high_ai_paragraphs} cao · 🟡 {summary.medium_ai_paragraphs} TB</div></div>
       {_svg_donut(summary.overall_ai_pct, ai_donut_color)}</div>
@@ -319,12 +344,12 @@ def generate_html_report(pages: List[PageResult], summary: AuditSummary, output_
       <div class="kpi-sub">🟣 {summary.plagiarized_paragraphs} đoạn trùng mặt chữ</div></div>
       {_svg_donut(summary.overall_plagiarism_pct, "#7c3aed")}</div>
 
-    <div class="card kpi-card"><div><div class="kpi-label">Paraphrase BGE-M3 (4B)</div>
+    <div class="card kpi-card"><div><div class="kpi-label">Từ thuộc đoạn Paraphrase (4B)</div>
       <div class="kpi-value" style="color:#0284c7">{summary.overall_paraphrase_pct:.1f}%</div>
-      <div class="kpi-sub">🔵 {summary.paraphrased_paragraphs} đoạn trùng ý ≥85%</div></div>
+      <div class="kpi-sub">🔵 {summary.paraphrased_paragraphs} đoạn trùng ý ≥{semantic_threshold * 100:.0f}% ({_semantic_label(summary.semantic_engine)})</div></div>
       {_svg_donut(summary.overall_paraphrase_pct, "#0284c7")}</div>
 
-    <div class="card kpi-card"><div><div class="kpi-label">Trùng Nguồn Web (4C)</div>
+    <div class="card kpi-card"><div><div class="kpi-label">Từ thuộc đoạn trùng Web (4C)</div>
       <div class="kpi-value" style="color:#c2410c">{summary.overall_web_pct:.1f}%</div>
       <div class="kpi-sub">🌐 {summary.web_plagiarized_paragraphs} đoạn khớp nguồn Internet</div></div>
       {_svg_donut(summary.overall_web_pct, "#ea580c")}</div>
@@ -346,7 +371,7 @@ def generate_html_report(pages: List[PageResult], summary: AuditSummary, output_
     <div class="section-title"><span>🎯 Bảng các Trang cần Ưu tiên Biên tập</span>
       <span style="font-size:12px;color:var(--muted);font-weight:500">Gạch chân đứt đỏ = Câu nghi AI nhất · Nền vàng = Từ nối AI cần thay</span></div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Trang PDF</th><th>Đoạn trích đầu trang</th><th class="num">Binoculars</th><th class="num">Fast-Detect</th><th class="num">Stylo</th><th class="num">AI Tổng</th><th class="num">Copy %</th><th class="num">BGE-M3 %</th><th class="num">Web %</th><th>Đánh giá</th></tr></thead>
+      <thead><tr><th>Trang PDF</th><th>Đoạn trích đầu trang</th><th class="num">Binoculars</th><th class="num">Fast-Detect</th><th class="num">Stylo</th><th class="num">AI Tổng</th><th class="num">Copy %</th><th class="num">Ngữ nghĩa %</th><th class="num">Web %</th><th>Đánh giá</th></tr></thead>
       <tbody>{prio_rows_html}</tbody>
     </table></div>
   </section>

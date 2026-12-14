@@ -1,11 +1,13 @@
-# PDF AI & Plagiarism Auditor (v3.0)
+# PDF AI & Plagiarism Auditor (v3.0.1)
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ngoctienz/pdf-ai-plagiarism-auditor/blob/main/notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg)](https://www.python.org/downloads/)
 [![CI](https://github.com/ngoctienz/pdf-ai-plagiarism-auditor/actions/workflows/ci.yml/badge.svg)](https://github.com/ngoctienz/pdf-ai-plagiarism-auditor/actions/workflows/ci.yml)
 
-Hệ thống mã nguồn mở **Kiểm tra văn bản AI 3 lớp & Đạo văn 3 tầng chuyên biệt tiếng Việt** cho tài liệu PDF — tối ưu chạy mượt trên **Google Colab GPU T4 15GB** (đỉnh VRAM `< 7GB`) cũng như máy cục bộ qua CLI hoặc Python API.
+Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đạo văn 3 tầng chuyên biệt tiếng Việt** cho tài liệu PDF — tối ưu chạy trên **Google Colab GPU T4 15GB** (mục tiêu đỉnh VRAM `< 7GB`) cũng như máy cục bộ qua CLI hoặc Python API.
+
+> ⚠️ **Lưu ý quan trọng:** Điểm AI là chỉ số heuristic **chưa được hiệu chuẩn** trên tập dữ liệu tiếng Việt có nhãn (chưa có benchmark accuracy/dương tính giả). Kết quả chỉ để sàng lọc và ưu tiên rà soát thủ công, **không phải bằng chứng** gian lận học thuật. Văn người viết trang trọng/văn dịch/văn kỹ thuật có thể bị gắn cờ nhầm; văn AI đã chỉnh sửa có thể lọt lưới.
 
 ---
 
@@ -19,7 +21,7 @@ Hệ thống mã nguồn mở **Kiểm tra văn bản AI 3 lớp & Đạo văn 3
    - **Tầng 4A — Copy nguyên văn:** `copydetect` (`filter=False` giữ nguyên dấu tiếng Việt, tự dự phòng thuật toán Winnowing).
    - **Tầng 4B — Paraphrase / Ngữ nghĩa:** `BAAI/bge-m3` (Cosine similarity $\ge 0.85$, tự dự phòng TF-IDF).
    - **Tầng 4C — Quét nguồn Internet miễn phí:** `ddgs` (DuckDuckGo) + API Wikipedia tiếng Việt, gắn thẳng URL nguồn trùng.
-3. **Loại trừ thông minh chuẩn Turnitin**
+3. **Loại trừ trích dẫn & phần phụ trợ** (áp dụng nhất quán cho cả lớp AI, ngữ nghĩa, nguyên văn và web)
    - Tự động che trích dẫn hợp lệ trong ngoặc kép (`“...”`, `"..."`, `«...»`) mà không lệch offset ký tự.
    - Tự động bỏ qua trang bìa, mục lục, chú thích hình/bảng, bảng số liệu và mục Tài liệu tham khảo / Phụ lục.
 4. **Đầu ra trực quan 3 định dạng**
@@ -73,7 +75,7 @@ Nếu bạn giữ repo ở chế độ **Private**, chỉ cần làm 1 lần duy
 git clone https://github.com/ngoctienz/pdf-ai-plagiarism-auditor.git
 cd pdf-ai-plagiarism-auditor
 
-# Cài đặt tối thiểu (trích xuất PDF, Stylometry cơ bản, Winnowing/TF-IDF, chế độ --mock-ai)
+# Cài đặt tối thiểu (trích xuất PDF, Stylometry, Winnowing/TF-IDF; thiếu PyTorch sẽ tự bỏ qua lớp neural)
 pip install -e .
 
 # Hoặc cài đặt đầy đủ cho máy có GPU/PyTorch
@@ -87,8 +89,11 @@ pip install -e ./Binoculars --no-deps
 ### 2. Chạy qua dòng lệnh (CLI)
 
 ```bash
-# Kiểm tra đầy đủ (AI 3 lớp + Đạo văn 3 tầng + Web Check)
+# Kiểm tra AI 3 lớp + đạo văn đối chiếu tài liệu tham khảo (web check mặc định TẮT)
 pdf-auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra
+
+# Bật quét nguồn Internet (lưu ý: câu trích từ tài liệu sẽ được gửi tới DuckDuckGo/Wikipedia)
+pdf-auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra --web-check
 
 # Hoặc gọi qua module Python
 python -m pdf_auditor --pdf path/to/report.pdf --ref-dir ./tai_lieu_mau --out-dir ./ket_qua_kiem_tra
@@ -106,7 +111,7 @@ config = AuditConfig(
     pdf_path="report.pdf",
     ref_dir="./tai_lieu_mau",
     out_dir="./ket_qua_kiem_tra",
-    enable_web_check=True,
+    enable_web_check=False,  # bật True sẽ gửi câu trích lên DuckDuckGo/Wikipedia
     exclude_quotes=True,
     exclude_references=True,
 )
@@ -125,7 +130,7 @@ print(result["html_report"])
 | `--min-words` | `40` | Số từ tối thiểu của mỗi đoạn văn hợp lệ |
 | `--semantic-threshold` | `0.85` | Ngưỡng Cosine BGE-M3 để gắn cờ Paraphrase |
 | `--web-max-queries` | `25` | Số câu đại diện tối đa quét nguồn Internet (Tầng 4C) |
-| `--no-web-check` | `False` | Tắt quét nguồn Internet |
+| `--web-check` / `--no-web-check` | `False` (tắt) | Bật/tắt quét nguồn Internet — mặc định tắt vì lý do riêng tư |
 | `--no-exclude-quotes` | `False` | Không loại trừ trích dẫn trong ngoặc kép |
 | `--no-exclude-references` | `False` | Không loại trừ mục Tài liệu tham khảo / Phụ lục |
 | `--no-sentence-drilldown` | `False` | Tắt soi chi tiết cấp câu cho đoạn nghi AI |
@@ -186,6 +191,8 @@ pdf-ai-plagiarism-auditor/
 pip install -e ".[dev]"
 pytest -v
 ```
+
+Bộ test hiện tại kiểm chứng logic loại trừ trích dẫn, ensemble, stylometry, đạo văn dự phòng (Winnowing/TF-IDF), báo cáo và pipeline ở chế độ mock. Các đường chạy model thật (Binoculars, Fast-DetectGPT, BGE-M3, copydetect) và quét web **chưa** được bao phủ bởi CI — cần kiểm chứng thủ công trên GPU/Colab trước khi dựa vào kết quả.
 
 ---
 

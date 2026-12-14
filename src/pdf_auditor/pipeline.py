@@ -17,7 +17,7 @@ from .reporting import build_audit_summary, generate_csv_report, generate_html_r
 def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     """
     Thực thi trọn vẹn quy trình 5 bước:
-      1. Trích xuất PDF & lọc nhiễu chuẩn Turnitin (`extract_pdf`)
+      1. Trích xuất PDF & lọc nhiễu, loại trừ trích dẫn/TLTK (`extract_pdf`)
       2. Chấm điểm AI 3 lớp tiếng Việt (`run_ai_detectors`)
       3. Kiểm tra Đạo văn 3 tầng (`run_plagiarism_check`)
       4. Tô màu 5 lớp trực tiếp lên PDF (`generate_annotated_pdf`)
@@ -34,7 +34,7 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     rep_csv = str(out_dir / f"{stem}_report.csv")
 
     print("=" * 78)
-    print("🚀 HỆ THỐNG KIỂM TRA AI & ĐẠO VĂN TIẾNG VIỆT v3.0 (CHUẨN THƯƠNG MẠI)")
+    print("🚀 CÔNG CỤ SÀNG LỌC AI & ĐẠO VĂN TIẾNG VIỆT v3.0.1 (KẾT QUẢ THAM KHẢO)")
     print("=" * 78)
     print(f"📄 File đầu vào   : {pdf_path.resolve()}")
     print(f"📁 Thư mục nguồn  : {config.ref_dir if config.ref_dir else '(Trống -> Nội bộ)'}")
@@ -72,18 +72,18 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
         active_models,
         time.time() - t0,
     )
-    generate_html_report(pages, summary, rep_html)
+    generate_html_report(pages, summary, rep_html, semantic_threshold=config.semantic_threshold)
     generate_csv_report(pages, rep_csv)
 
     print("\n" + "=" * 78)
-    print("🎉 HOÀN TẤT KIỂM TRA BÁO CÁO v3.0!")
+    print("🎉 HOÀN TẤT SÀNG LỌC BÁO CÁO v3.0.1!")
     print("=" * 78)
     print(
         f"• Trang hợp lệ / Tổng trang    : {summary.valid_pages_count} / {summary.total_pdf_pages} "
         f"({summary.total_paragraphs} đoạn)"
     )
     print(
-        f"• Tổng thể nghi ngờ AI         : {summary.overall_ai_pct:.1f}% "
+        f"• Điểm AI trung bình (trọng số từ): {summary.overall_ai_pct:.1f}% "
         f"(🔴 {summary.high_ai_paragraphs} cao | 🟡 {summary.medium_ai_paragraphs} TB)"
     )
     print(
@@ -91,11 +91,11 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
         f"(🟣 {summary.plagiarized_paragraphs} đoạn)"
     )
     print(
-        f"• Paraphrase BGE-M3 (4B)       : {summary.overall_paraphrase_pct:.1f}% "
+        f"• Từ thuộc đoạn paraphrase (4B): {summary.overall_paraphrase_pct:.1f}% "
         f"(🔵 {summary.paraphrased_paragraphs} đoạn ≥ {config.semantic_threshold:.2f})"
     )
     print(
-        f"• Trùng nguồn Internet (4C)    : {summary.overall_web_pct:.1f}% "
+        f"• Từ thuộc đoạn trùng Web (4C) : {summary.overall_web_pct:.1f}% "
         f"(🌐 {summary.web_plagiarized_paragraphs} đoạn)"
     )
     print(f"• Thời gian thực thi           : {summary.elapsed_seconds}s")
