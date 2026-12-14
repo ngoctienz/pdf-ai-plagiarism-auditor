@@ -92,16 +92,23 @@ def analysis_text(text: str, exclude_quotes: bool = True) -> str:
     return _CITATION_RE.sub(lambda m: " " * (m.end() - m.start()), text)
 
 
+_BULLET_LINE_RE = re.compile(r"^\s*(?:[-•●▪◦*–—]|(?:\d+|[a-zA-Z])[\.\)])\s+")
+
+
 def text_confidence(text: str) -> Tuple[str, List[str]]:
     """Độ tin cậy của điểm AI theo lượng văn bản thực tế còn lại sau khi che.
 
-    Văn quá ngắn, nhiều số/ký hiệu (bảng, công thức, code) thì detector
-    không đủ căn cứ: trả 'low' để tầng trên hạ mức cảnh báo (abstain).
+    Văn quá ngắn, nhiều số/ký hiệu (bảng, công thức, code) hoặc danh sách gạch đầu dòng
+    (bullet list) thì detector không đủ căn cứ: trả 'low' để tầng trên hạ mức cảnh báo (abstain).
     """
     words = count_words(text)
     reasons: List[str] = []
     if words < 60:
         reasons.append(f"chỉ {words} từ hiệu dụng")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    bullet_lines = sum(1 for ln in lines if _BULLET_LINE_RE.match(ln))
+    if bullet_lines >= 3 and bullet_lines / max(1, len(lines)) >= 0.5:
+        reasons.append("danh sách gạch đầu dòng (bullet)")
     compact = re.sub(r"\s+", "", text)
     if compact:
         digit_ratio = sum(c.isdigit() for c in compact) / len(compact)

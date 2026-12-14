@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Tuple
 
 import numpy as np
 
-from ..constants import MODEL_EMBEDDING_SEMANTIC
+from ..constants import MODEL_EMBEDDING_SEMANTIC, MODEL_REVISIONS
 from ..models import AuditConfig, PageResult, SemanticMatch
 from ..runtime import cleanup_vram, ensure_safe_hf_cache, purge_hf_model_cache, resolve_device
 from ..text_utils import analysis_text, count_words
@@ -97,7 +97,13 @@ def run_semantic_bge_layer(
                         f"\n▶ Đang nạp Lớp 4B [Paraphrase / Ngữ nghĩa]: "
                         f"{MODEL_EMBEDDING_SEMANTIC} (fp16, device={device_str}){tag}..."
                     )
-                    st_model = SentenceTransformer(MODEL_EMBEDDING_SEMANTIC, device=device_str)
+                    rev = MODEL_REVISIONS.get(MODEL_EMBEDDING_SEMANTIC)
+                    try:
+                        st_model = SentenceTransformer(
+                            MODEL_EMBEDDING_SEMANTIC, device=device_str, revision=rev
+                        )
+                    except TypeError:
+                        st_model = SentenceTransformer(MODEL_EMBEDDING_SEMANTIC, device=device_str)
                     if device_str == "cuda":
                         st_model.half()
                     break

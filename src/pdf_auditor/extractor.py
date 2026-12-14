@@ -195,6 +195,7 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
                     v_gap = blk["bbox"][1] - prev["bbox"][3]
                     same_col = abs(blk["bbox"][0] - prev["bbox"][0]) < page_w * 0.22
                     prev_incomplete = not re.search(r"[.!?:\"”)]$", prev["text"])
+                    is_bullet = bool(_BULLET_START_RE.match(blk["text"]))
                     both_short = (
                         prev["word_count"] < config.min_words
                         and blk["word_count"] < config.min_words
@@ -202,14 +203,27 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
                         and same_col
                     )
                     bullet_chain = (
-                        blk["word_count"] < config.min_words
+                        is_bullet
+                        and blk["word_count"] < config.min_words
                         and prev["word_count"] < 220
                         and -5.0 <= v_gap <= 22.0
                         and same_col
-                        and bool(_BULLET_START_RE.match(blk["text"]))
                     )
-                    if (-5.0 <= v_gap <= 14.0 and same_col and prev_incomplete) or both_short or bullet_chain:
-                        prev["text"] = f"{prev['text']} {blk['text']}".strip()
+                    short_intro_before_bullet = (
+                        is_bullet
+                        and prev["word_count"] < config.min_words
+                        and -5.0 <= v_gap <= 24.0
+                        and same_col
+                    )
+                    if (
+                        (-5.0 <= v_gap <= 14.0 and same_col and prev_incomplete)
+                        or both_short
+                        or bullet_chain
+                        or short_intro_before_bullet
+                    ):
+                        # Giữ ngắt dòng '\n' trước mỗi mục bullet để lớp Stylometry tách câu đúng từng mục
+                        sep = "\n" if is_bullet else " "
+                        prev["text"] = f"{prev['text']}{sep}{blk['text']}".strip()
                         prev["raw_lines"].extend(blk["raw_lines"])
                         prev["line_bboxes"].extend(blk["line_bboxes"])
                         prev["bbox"] = union_bbox([prev["bbox"], blk["bbox"]])

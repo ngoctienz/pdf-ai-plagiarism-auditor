@@ -9,7 +9,11 @@ from typing import Dict, List, Tuple
 import numpy as np
 from tqdm import tqdm
 
-from ..constants import MODEL_BINOCULARS_OBSERVER, MODEL_BINOCULARS_PERFORMER
+from ..constants import (
+    MODEL_BINOCULARS_OBSERVER,
+    MODEL_BINOCULARS_PERFORMER,
+    MODEL_REVISIONS,
+)
 from ..models import AuditConfig, ParagraphResult
 from ..runtime import cleanup_vram, purge_hf_model_cache
 from .calibration import binoculars_score_to_prob
@@ -41,9 +45,23 @@ def run_binoculars_layer(
                     f"\n▶ Đang nạp Lớp 1 [Binoculars]: "
                     f"{MODEL_BINOCULARS_OBSERVER} + {MODEL_BINOCULARS_PERFORMER} (fp16){tag}..."
                 )
+                obs_path = MODEL_BINOCULARS_OBSERVER
+                perf_path = MODEL_BINOCULARS_PERFORMER
+                try:
+                    from huggingface_hub import snapshot_download
+
+                    obs_rev = MODEL_REVISIONS.get(MODEL_BINOCULARS_OBSERVER)
+                    perf_rev = MODEL_REVISIONS.get(MODEL_BINOCULARS_PERFORMER)
+                    if obs_rev:
+                        obs_path = snapshot_download(MODEL_BINOCULARS_OBSERVER, revision=obs_rev)
+                    if perf_rev:
+                        perf_path = snapshot_download(MODEL_BINOCULARS_PERFORMER, revision=perf_rev)
+                except Exception:
+                    pass
+
                 bino = Binoculars(
-                    observer_name_or_path=MODEL_BINOCULARS_OBSERVER,
-                    performer_name_or_path=MODEL_BINOCULARS_PERFORMER,
+                    observer_name_or_path=obs_path,
+                    performer_name_or_path=perf_path,
                     use_bfloat16=False,
                     max_token_observed=512,
                 )

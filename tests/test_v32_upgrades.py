@@ -249,9 +249,9 @@ def test_stylometry_logistic_features_invariant_to_pyvi():
     fake_pyvi = lambda s: s.replace("chuyển đổi số", "chuyển_đổi_số").replace("doanh nghiệp", "doanh_nghiệp").replace("trí tuệ nhân tạo", "trí_tuệ_nhân_tạo")
     p_basic = compute_stylometry_vn(long_text, lambda s: s)[0]
     p_pyvi = compute_stylometry_vn(long_text, fake_pyvi)[0]
-    # Logistic chiếm phần lớn trọng số (w_log) và luôn dùng tokenizer cố định -> hai kết quả gần như trùng khít
+    # Cả heuristic lẫn logistic đều dùng tokenizer cố định -> sai lệch = 0.0
     assert feats_a == _extract_logistic_features(long_text, 2.0, len(long_text.split()))
-    assert abs(p_basic - p_pyvi) < 6.0
+    assert p_basic == p_pyvi
 
 
 def test_two_column_mid_page_wide_table_preserves_exact_order(tmp_path: Path):
@@ -348,3 +348,87 @@ def test_docx_tabs_tables_headers_footnotes_and_textboxes(tmp_path: Path):
     assert "Tieu de dau trang luan van" in text
     assert "Chu thich cuoi trang quan trong so mot." in text
     assert "Chu thich cuoi tai lieu quan trong so hai." in text
+
+
+def test_hf_model_revisions_all_pinned():
+    import re
+    from pdf_auditor.constants import (
+        MODEL_BINOCULARS_OBSERVER,
+        MODEL_BINOCULARS_PERFORMER,
+        MODEL_EMBEDDING_SEMANTIC,
+        MODEL_FASTDETECT_FALLBACK,
+        MODEL_FASTDETECT_PRIMARY,
+        MODEL_REVISIONS,
+    )
+
+    for m in (
+        MODEL_BINOCULARS_OBSERVER,
+        MODEL_BINOCULARS_PERFORMER,
+        MODEL_FASTDETECT_PRIMARY,
+        MODEL_FASTDETECT_FALLBACK,
+        MODEL_EMBEDDING_SEMANTIC,
+    ):
+        sha = MODEL_REVISIONS.get(m, "")
+        assert re.fullmatch(r"[0-9a-f]{40}", sha), f"Model {m} thiếu revision SHA 40 ký tự"
+
+
+def test_short_intro_before_bullets_preserved_and_low_confidence(tmp_path: Path):
+    from pdf_auditor.text_utils import text_confidence
+
+    pdf_path = tmp_path / "intro_bullets.pdf"
+    doc = fitz.open()
+    pg = doc.new_page()
+    pg.insert_textbox(fitz.Rect(60, 70, 520, 95), "He thong co cac uu diem chinh sau:", fontsize=11)
+    y = 100
+    for i in range(1, 6):
+        pg.insert_textbox(
+            fitz.Rect(60, y, 520, y + 26),
+            f"- Muc so {i} mo ta yeu cau kiem thu chat luong phan mem cua du an.",
+            fontsize=11,
+        )
+        y += 30
+    doc.save(str(pdf_path))
+    doc.close()
+
+    pages = extract_pdf(str(pdf_path), AuditConfig(pdf_path=str(pdf_path), min_words=40))
+    assert len(pages) == 1 and pages[0].is_valid
+    txt = pages[0].paragraphs[0].text
+    assert "uu diem chinh sau:" in txt
+    assert "\n- Muc so 1" in txt
+    assert "Muc so 5" in txt
+    conf, reasons = text_confidence(txt)
+    assert conf == "low"
+    assert any("bullet" in r for r in reasons)
+
+
+def test_benchmark_partial_ensemble_guard(monkeypatch):
+    import types
+    import pdf_auditor.ai_detectors.ensemble as ens_mod
+
+    bench = _load_benchmark_module()
+    # Giả lập môi trường có torch nhưng thiếu Binoculars (chỉ Fast-DetectGPT trả điểm)
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "binoculars", None)
+
+    def _fake_run_ai(pages, cfg):
+        for p in pages:
+            pa = p.paragraphs[0]
+            pa.bino_raw_score = None
+            pa.fastdetect_raw_score = 1.8
+            pa.fastdetect_ai_prob = 65.0
+            pa.stylometry_ai_prob = 55.0
+            pa.ensemble_ai_prob = 62.0
+            pa.effective_word_count = 100
+        return ["Fast-DetectGPT (Fake)", "Stylometry-VN (calibrated)"], "fake-fd"
+
+    monkeypatch.setattr(ens_mod, "run_ai_detectors", _fake_run_ai)
+    rows = [
+        {"text": "Mau nguoi viet " * 15, "label": 0},
+        {"text": "Mau AI viet " * 15, "label": 1},
+    ]
+    with pytest.raises(RuntimeError, match="binoculars"):
+        bench.score_rows(rows, "ensemble", allow_partial_ensemble=False)
+
+    scores, _, missing = bench.score_rows(rows, "ensemble", allow_partial_ensemble=True)
+    assert len(scores) == 2
+    assert missing == ["binoculars"]

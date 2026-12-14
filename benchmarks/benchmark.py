@@ -140,8 +140,13 @@ def _fit_sigmoid_1d(
     }
 
 
-def score_rows(rows: List[Row], scorer: str) -> Tuple[List[float], List[Dict[str, object]]]:
-    """Chấm điểm từng mẫu và trả về (danh sách điểm 0..100, chi tiết điểm thô từng lớp)."""
+def score_rows(
+    rows: List[Row],
+    scorer: str,
+    allow_partial_ensemble: bool = False,
+) -> Tuple[List[float], List[Dict[str, object]], List[str]]:
+    """Chấm điểm từng mẫu và trả về (điểm 0..100, chi tiết điểm thô từng lớp, danh sách lớp neural bị thiếu)."""
+    missing_layers: List[str] = []
     if scorer.startswith("column:"):
         col = scorer.split(":", 1)[1]
         scores = []
@@ -160,7 +165,7 @@ def score_rows(rows: List[Row], scorer: str) -> Tuple[List[float], List[Dict[str
                     col: val,
                 }
             )
-        return scores, records
+        return scores, records, missing_layers
 
     if scorer == "stylometry":
         from pdf_auditor.ai_detectors.stylometry_layer import (
@@ -188,7 +193,7 @@ def score_rows(rows: List[Row], scorer: str) -> Tuple[List[float], List[Dict[str
                     "stylometry_engine": stylo_engine,
                 }
             )
-        return scores, records
+        return scores, records, missing_layers
 
     if scorer in ("binoculars", "fastdetect", "ensemble"):
         try:
@@ -258,15 +263,27 @@ def score_rows(rows: List[Row], scorer: str) -> Tuple[List[float], List[Dict[str
                     f"Lớp Fast-DetectGPT không trả về điểm thô nào (model={fd_model_used})."
                 )
         elif scorer == "ensemble":
-            has_any_neural = any(
-                p.paragraphs[0].bino_raw_score is not None or p.paragraphs[0].fastdetect_raw_score is not None
-                for p in pages
-            )
-            if not has_any_neural:
+            has_bino = any(p.paragraphs[0].bino_raw_score is not None for p in pages)
+            has_fd = any(p.paragraphs[0].fastdetect_raw_score is not None for p in pages)
+            if not has_bino:
+                missing_layers.append("binoculars")
+            if not has_fd:
+                missing_layers.append("fastdetect")
+            if not has_bino and not has_fd:
                 raise RuntimeError(
                     f"Scorer `ensemble` không chạy được lớp neural nào (active_models={active_models}). "
                     "Hãy chạy trên môi trường có GPU/PyTorch + Binoculars/Transformers."
                 )
+            if missing_layers:
+                msg = (
+                    f"Scorer `ensemble` bị thiếu lớp neural: {', '.join(missing_layers)} "
+                    f"(active_models={active_models})."
+                )
+                if not allow_partial_ensemble:
+                    raise RuntimeError(
+                        msg + " Truyền --allow-partial-ensemble nếu bạn cố ý đo ensemble thiếu lớp."
+                    )
+                print(f"⚠️  CẢNH BÁO: {msg}", file=sys.stderr)
 
         scores = []
         records = []
@@ -314,7 +331,7 @@ def score_rows(rows: List[Row], scorer: str) -> Tuple[List[float], List[Dict[str
                     "confidence": pa.confidence,
                 }
             )
-        return scores, records
+        return scores, records, missing_layers
 
     raise ValueError(
         f"Scorer không hỗ trợ: {scorer} (hỗ trợ: stylometry, binoculars, fastdetect, ensemble, column:<tên>)"
@@ -413,6 +430,11 @@ def main() -> int:
         default=None,
         help="Xuất điểm thô & xác suất từng mẫu ra JSONL để hiệu chuẩn midpoint/slope ngoại tuyến",
     )
+    ap.add_argument(
+        "--allow-partial-ensemble",
+        action="store_true",
+        help="Cho phép chạy --scorer ensemble khi thiếu 1 trong 2 lớp neural (sẽ in cảnh báo)",
+    )
     args = ap.parse_args()
 
     if args.source == "iccsies":
@@ -423,7 +445,9 @@ def main() -> int:
         ap.error("Cần --source iccsies hoặc --data <file>")
 
     labels = [int(r["label"]) for r in rows]  # type: ignore[arg-type]
-    scores, records = score_rows(rows, args.scorer)
+    scores, records, missing_layers = score_rows(
+        rows, args.scorer, allow_partial_ensemble=args.allow_partial_ensemble
+    )
     calib_idx, test_idx = stratified_split(rows, scores)
     calib_labels = [labels[i] for i in calib_idx]
     calib_scores = [scores[i] for i in calib_idx]
@@ -432,6 +456,8 @@ def main() -> int:
 
     result: Dict[str, object] = {
         "scorer": args.scorer,
+        "partial_ensemble": bool(missing_layers),
+        "missing_neural_layers": missing_layers,
         "n": len(rows),
         "n_human": labels.count(0),
         "n_ai": labels.count(1),

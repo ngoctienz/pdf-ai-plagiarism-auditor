@@ -14,14 +14,12 @@ from ..text_utils import count_words
 
 
 def get_vietnamese_tokenizer() -> Tuple[Callable[[str], str], str]:
-    """Lấy hàm tách từ ghép tiếng Việt (`pyvi.ViTokenizer`), tự fallback nếu chưa cài."""
-    try:
-        from pyvi import ViTokenizer  # type: ignore
-
-        return ViTokenizer.tokenize, "Stylometry-VN (pyvi)"
-    except ImportError:
-        print("⚠️  Chưa cài `pyvi` -> dùng tách từ dự phòng.")
-        return (lambda s: s), "Stylometry-VN (basic-fallback)"
+    """
+    Trả về tokenizer chuẩn nhất quán (tách âm tiết/từ theo khoảng trắng) cho Lớp 3.
+    Dùng chung một tokenizer cố định cho cả nhánh heuristic lẫn logistic giúp điểm
+    Stylometry nhất quán 100% giữa môi trường có và không có `pyvi` (0 sai lệch).
+    """
+    return (lambda s: s), "Stylometry-VN (calibrated)"
 
 
 # Cụm nối rất phổ biến trong văn học thuật tiếng Việt: chỉ tính trọng số thấp
@@ -44,17 +42,21 @@ def _cliche_weight(phrase: str) -> float:
     return 1.0
 
 
-def compute_stylometry_vn(text: str, vi_tokenize_fn: Any) -> Tuple[float, float, float, int, List[str]]:
+def compute_stylometry_vn(text: str, vi_tokenize_fn: Any = None) -> Tuple[float, float, float, int, List[str]]:
     """
-    Tính điểm Stylometry tiếng Việt dựa trên 3 đặc trưng:
+    Tính điểm Stylometry tiếng Việt dựa trên 3 đặc trưng heuristic + mô hình logistic hiệu chuẩn:
       - Burstiness (độ biến thiên độ dài câu, trọng số 35%)
-      - MATTR / TTR tách từ ghép (độ đa dạng từ vựng, trọng số 25%)
+      - MATTR / TTR (độ đa dạng từ vựng, trọng số 25%)
       - Mật độ cụm từ nối rập khuôn AI (trọng số 40%)
+
+    Cả 2 nhánh đều chuẩn hóa về tokenizer tách khoảng trắng cố định (bỏ `_` ghép từ nếu có)
+    để kết quả không bị trôi phân phối giữa máy có cài `pyvi` và máy không cài `pyvi`.
     """
+    del vi_tokenize_fn  # Giữ tham số tương thích ngược; luôn dùng tokenizer nhất quán đã hiệu chuẩn
     raw_sents = [s.strip() for s in re.split(r"(?<=[.!?…])\s+|\n+", text) if s.strip()]
     sent_lengths: List[int] = []
     for sent in raw_sents:
-        toks = re.findall(r"[A-Za-zÀ-ỹ0-9_]+", vi_tokenize_fn(sent))
+        toks = re.findall(r"[A-Za-zÀ-ỹ0-9]+", sent)
         if len(toks) >= 3:
             sent_lengths.append(len(toks))
 
@@ -67,7 +69,7 @@ def compute_stylometry_vn(text: str, vi_tokenize_fn: Any) -> Tuple[float, float,
         std_l = 0.0
         burst_ai = 45.0
 
-    words_vi = [w.lower() for w in re.findall(r"[A-Za-zÀ-ỹ][A-Za-zÀ-ỹ0-9_]*", vi_tokenize_fn(text))]
+    words_vi = [w.lower() for w in re.findall(r"[A-Za-zÀ-ỹ][A-Za-zÀ-ỹ0-9]*", text)]
     n_w = len(words_vi)
     if n_w == 0:
         ttr_val, ttr_ai = 0.0, 50.0
@@ -100,11 +102,6 @@ def compute_stylometry_vn(text: str, vi_tokenize_fn: Any) -> Tuple[float, float,
     if len(sent_lengths) < 3:
         heuristic = 0.5 * heuristic + 0.5 * 45.0
 
-    # Trộn với mô hình logistic hiệu chuẩn trên dữ liệu thật (văn dài).
-    # QUAN TRỌNG: Hệ số logistic (_LOGI_MU, _LOGI_SD, _LOGI_W) được huấn luyện với
-    # tokenizer tách khoảng trắng chuẩn (KHÔNG nối từ ghép pyvi), vì vậy phải luôn
-    # trích đặc trưng logistic bằng đúng tokenizer đó để tránh lệch phân phối khi
-    # máy có cài `pyvi` (Colab) so với khi không cài `pyvi` (local).
     words_total = count_words(text)
     if words_total < 90:
         stylo_prob = heuristic

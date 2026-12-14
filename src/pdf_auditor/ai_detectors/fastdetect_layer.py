@@ -12,6 +12,7 @@ from tqdm import tqdm
 from ..constants import (
     MODEL_FASTDETECT_FALLBACK,
     MODEL_FASTDETECT_PRIMARY,
+    MODEL_REVISIONS,
     SENTENCE_SPLIT_RE,
     VN_AI_CLICHES,
 )
@@ -85,7 +86,10 @@ def load_fastdetect_model(device_str: str) -> Tuple[Any, Any, str]:
                     f"\n▶ Đang nạp Lớp 2 [Fast-DetectGPT chuẩn hóa cửa sổ]: "
                     f"{model_name} (fp16, device={device_str}){tag}..."
                 )
-                dl_kw = {"force_download": True} if attempt == 2 else {}
+                dl_kw: Dict[str, Any] = {"force_download": True} if attempt == 2 else {}
+                rev = MODEL_REVISIONS.get(model_name)
+                if rev:
+                    dl_kw["revision"] = rev
                 tokenizer = AutoTokenizer.from_pretrained(model_name, **dl_kw)
                 cfg = AutoConfig.from_pretrained(model_name, **dl_kw)
                 load_kwargs: Dict[str, Any] = {"config": cfg, "low_cpu_mem_usage": True, **dl_kw}

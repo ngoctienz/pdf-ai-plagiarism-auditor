@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Tuple
+from typing import Dict, Tuple
 
 # ==============================================================================
 # Mô hình AI & Embedding mặc định (tối ưu VRAM < 7GB trên Colab T4 15GB)
@@ -14,6 +14,15 @@ MODEL_BINOCULARS_PERFORMER = "Qwen/Qwen2.5-1.5B-Instruct"
 MODEL_FASTDETECT_PRIMARY = "SeaLLMs/SeaLLMs-v3-1.5B"
 MODEL_FASTDETECT_FALLBACK = "Qwen/Qwen2.5-3B"
 MODEL_EMBEDDING_SEMANTIC = "BAAI/bge-m3"
+
+# Ghim đúng commit SHA của từng model trên Hugging Face Hub để kết quả tái lập ổn định
+MODEL_REVISIONS: Dict[str, str] = {
+    MODEL_BINOCULARS_OBSERVER: "8faed761d45a263340a0528343f099c05c9a4323",
+    MODEL_BINOCULARS_PERFORMER: "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    MODEL_FASTDETECT_PRIMARY: "c703175b0e87fddcbc0a7f94df4075b9b2e3f709",
+    MODEL_FASTDETECT_FALLBACK: "3aab1f1954e9cc14eb9509a215f9e5ca08227a9b",
+    MODEL_EMBEDDING_SEMANTIC: "5617a9f61b028005a4858fdac845db406aefb181",
+}
 
 # ==============================================================================
 # 5 màu tô sáng trực tiếp lên PDF (RGB chuẩn hóa 0..1)
