@@ -51,6 +51,18 @@ Hệ thống mã nguồn mở **Kiểm tra văn bản AI 3 lớp & Đạo văn 3
 
 > **Khi deploy lên repo GitHub của riêng bạn:** chỉ cần thay `ngoctienz/pdf-ai-plagiarism-auditor` trong nút Open in Colab ở `README.md` và tham số `REPO_URL` tại Cell 1 của [notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb](notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb) bằng `<username>/<repo-name>` của bạn.
 
+### Dùng với Private Repository trên Google Colab
+
+Nếu bạn giữ repo ở chế độ **Private**, chỉ cần làm 1 lần duy nhất 2 bước bảo mật sau (không bao giờ lưu token trong code):
+
+1. **Cho phép Colab mở notebook từ Private Repo:**
+   Vào [colab.research.google.com](https://colab.research.google.com) → chọn tab **GitHub** → tích chọn **Include private repos** → xác thực GitHub. Sau đó mở trực tiếp link Colab như bình thường.
+2. **Thêm `GITHUB_TOKEN` vào Colab Secrets (để Bước 1 tự động `git clone`/`git pull`):**
+   - Trên GitHub: vào **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+   - Chọn **Only select repositories** → chọn `pdf-ai-plagiarism-auditor`, cấp duy nhất quyền **Repository permissions → Contents: Read-only**.
+   - Trên Google Colab: nhấn biểu tượng chìa khóa 🔑 (**Secrets**) ở thanh bên trái → thêm secret tên `GITHUB_TOKEN`, dán token và bật **Notebook access**.
+   - *(Nếu chưa tạo Secret, Bước 1 sẽ tự hiện ô nhập token ẩn ký tự khi phát hiện repo Private; token được truyền qua HTTP header tạm thời, không ghi vào `.git/config`.)*
+
 ---
 
 ## Cài đặt & Sử dụng cục bộ (CLI & Python API)
