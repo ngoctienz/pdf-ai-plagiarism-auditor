@@ -1,4 +1,4 @@
-"""Tài nguyên CSS và JavaScript tự chứa cho Dashboard báo cáo HTML v3.0."""
+"""Tài nguyên CSS và JavaScript tự chứa cho Dashboard báo cáo HTML."""
 
 from __future__ import annotations
 

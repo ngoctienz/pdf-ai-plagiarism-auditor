@@ -1,5 +1,6 @@
 """PDF AI & Plagiarism Auditor — Hệ thống Kiểm tra AI & Đạo văn Tiếng Việt 4 lớp."""
 
+from ._version import __version__
 from .models import (
     AuditConfig,
     AuditSummary,
@@ -11,8 +12,6 @@ from .models import (
     WebPlagiarismMatch,
 )
 from .pipeline import run_pipeline
-
-__version__ = "3.1.0"
 
 __all__ = [
     "__version__",

@@ -26,6 +26,8 @@ pytest -v
 | Nâng cấp Tầng 4A / 4B / 4C Đạo văn | `src/pdf_auditor/plagiarism/{verbatim,semantic,web}.py` |
 | Chỉnh giao diện (CSS/JS) hoặc bố cục Dashboard HTML | `src/pdf_auditor/reporting/assets.py` & `html_report.py` |
 | Thay đổi cột báo cáo CSV hoặc ghi chú trên PDF | `src/pdf_auditor/reporting/csv_report.py` & `annotator.py` |
+| Tăng phiên bản phát hành (chỉ sửa 1 chỗ duy nhất) | `src/pdf_auditor/_version.py` + ghi mục mới trong `CHANGELOG.md` |
+| Hiệu chuẩn lại ngưỡng / đo độ chính xác | `benchmarks/benchmark.py` (xem `benchmarks/README.md`) |
 
 ## 3. Quy trình gửi Pull Request
 

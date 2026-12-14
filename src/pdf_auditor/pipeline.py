@@ -9,6 +9,7 @@ from typing import Any, Dict
 from .ai_detectors import run_ai_detectors
 from .annotator import generate_annotated_pdf
 from .extractor import extract_pdf
+from ._version import __version__
 from .models import AuditConfig
 from .plagiarism import run_plagiarism_check
 from .reporting import build_audit_summary, generate_csv_report, generate_html_report
@@ -34,7 +35,7 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     rep_csv = str(out_dir / f"{stem}_report.csv")
 
     print("=" * 78)
-    print("🚀 CÔNG CỤ SÀNG LỌC AI & ĐẠO VĂN TIẾNG VIỆT v3.1.0 (KẾT QUẢ THAM KHẢO)")
+    print(f"🚀 CÔNG CỤ SÀNG LỌC AI & ĐẠO VĂN TIẾNG VIỆT v{__version__} (KẾT QUẢ THAM KHẢO)")
     print("=" * 78)
     print(f"📄 File đầu vào   : {pdf_path.resolve()}")
     print(f"📁 Thư mục nguồn  : {config.ref_dir if config.ref_dir else '(Trống -> Nội bộ)'}")
@@ -76,7 +77,7 @@ def run_pipeline(config: AuditConfig) -> Dict[str, Any]:
     generate_csv_report(pages, rep_csv)
 
     print("\n" + "=" * 78)
-    print("🎉 HOÀN TẤT SÀNG LỌC BÁO CÁO v3.1.0!")
+    print(f"🎉 HOÀN TẤT SÀNG LỌC BÁO CÁO v{__version__}!")
     print("=" * 78)
     print(
         f"• Trang hợp lệ / Tổng trang    : {summary.valid_pages_count} / {summary.total_pdf_pages} "

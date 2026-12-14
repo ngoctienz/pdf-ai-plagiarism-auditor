@@ -149,7 +149,8 @@ pdf-ai-plagiarism-auditor/
 ├── notebooks/
 │   └── PDF_AI_Plagiarism_Auditor_Colab.ipynb  # Notebook Colab gọn nhẹ (clone & chạy package)
 ├── src/pdf_auditor/
-│   ├── __init__.py                            # API công khai & __version__
+│   ├── __init__.py                            # API công khai
+│   ├── _version.py                            # Nguồn phiên bản duy nhất (__version__)
 │   ├── __main__.py                            # Hỗ trợ `python -m pdf_auditor`
 │   ├── constants.py                           # ID mô hình, 5 màu PDF, regex & danh sách cụm AI
 │   ├── models.py                              # Toàn bộ Dataclasses (AuditConfig, PageResult, ...)
@@ -176,6 +177,7 @@ pdf-ai-plagiarism-auditor/
 │   ├── pipeline.py                            # Điều phối trọn gói 5 module
 │   └── cli.py                                 # Phân tích tham số & điểm khởi chạy CLI
 ├── tests/                                     # Bộ kiểm thử tự động (pytest)
+├── benchmarks/                                # Đo độ chính xác & dữ liệu hiệu chuẩn ngưỡng
 ├── pyproject.toml                             # Cấu hình đóng gói PEP 621 & entry point
 ├── requirements.txt                           # Danh sách thư viện đầy đủ
 ├── CONTRIBUTING.md                            # Hướng dẫn đóng góp & phát triển mở rộng

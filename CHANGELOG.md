@@ -2,6 +2,12 @@
 
 Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Changed
+- Gom số phiên bản về một nguồn duy nhất `src/pdf_auditor/_version.py`; `pyproject.toml` đọc động, banner CLI, tiêu đề HTML và User-Agent Wikipedia tự đồng bộ.
+- Đồng bộ tài liệu: cây thư mục README bổ sung `benchmarks/` và `_version.py`; CONTRIBUTING bổ sung hướng dẫn tăng phiên bản và hiệu chuẩn; tiêu đề Bước 2 của notebook Colab bỏ phiên bản cứng `v3.0`.
+
 ## [3.1.0] - 2026-12-14
 
 ### Added

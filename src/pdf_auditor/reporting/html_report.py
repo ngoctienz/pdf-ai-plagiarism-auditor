@@ -1,4 +1,4 @@
-"""Xuất Dashboard báo cáo tương tác HTML v3.0 (tự chứa 100%, không cần CDN ngoài)."""
+"""Xuất Dashboard báo cáo tương tác HTML (tự chứa 100%, không cần CDN ngoài)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import os
 import re
 from typing import List, Optional, Tuple
 
+from .._version import __version__
 from ..models import AuditSummary, PageResult, ParagraphResult
 from .assets import DASHBOARD_CSS, DASHBOARD_JS
 
@@ -313,14 +314,14 @@ def generate_html_report(
 <html lang="vi">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Báo cáo Sàng lọc AI &amp; Đạo văn v3.1.0 — {html_lib.escape(summary.pdf_filename)}</title>
+<title>Báo cáo Sàng lọc AI &amp; Đạo văn v{__version__} — {html_lib.escape(summary.pdf_filename)}</title>
 <style>
 {DASHBOARD_CSS}
 </style>
 </head>
 <body>
 <header class="topbar"><div class="container">
-  <div class="brand">Vietnamese AI &amp; Plagiarism Screening Report v3.1.0</div>
+  <div class="brand">Vietnamese AI &amp; Plagiarism Screening Report v{__version__}</div>
   <h1>{html_lib.escape(summary.pdf_filename)}</h1>
   <div class="meta-line">
     <span>🕒 {html_lib.escape(summary.scan_time)} ({summary.elapsed_seconds}s)</span>

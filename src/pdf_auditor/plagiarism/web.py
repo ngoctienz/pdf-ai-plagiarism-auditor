@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 from tqdm import tqdm
 
+from .._version import __version__
 from ..constants import SENTENCE_SPLIT_RE
 from ..models import AuditConfig, PageResult, ParagraphResult, WebPlagiarismMatch
 from ..text_utils import alpha_ratio, count_words, mask_quoted_segments_same_len, normalize_whitespace
@@ -51,7 +52,7 @@ def query_wikipedia_vn(query_text: str) -> List[Dict[str, str]]:
     try:
         q = urllib.parse.quote(query_text[:140])
         url = f"https://vi.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=3&format=json&utf8=1"
-        req = urllib.request.Request(url, headers={"User-Agent": "PDF-Audit-Tool/3.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": f"PDF-Audit-Tool/{__version__}"})
         with urllib.request.urlopen(req, timeout=6) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         out = []
