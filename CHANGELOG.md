@@ -6,7 +6,8 @@ Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây 
 
 ### Fixed
 - Gắn trạng thái "chưa đủ bằng chứng" khi thiếu neural coverage hoặc văn bản có độ tin cậy thấp; loại đoạn không có từ hiệu dụng khỏi trọng số AI cấp trang/báo cáo.
-- Không âm thầm chuyển thư mục tham khảo lỗi sang chế độ tự đối chiếu và không tô highlight lên dòng không khớp văn bản.
+- Không âm thầm chuyển đường dẫn tham khảo sai sang chế độ tự đối chiếu; thư mục có tồn tại nhưng trống được cảnh báo và chạy nội bộ. Không tô highlight lên dòng không khớp văn bản.
+- Rút notebook Colab còn bốn ô chính, gỡ ô benchmark khỏi luồng người dùng và sửa ô giao diện web tự nạp mã nguồn để tránh lỗi import.
 - Benchmark giữ các mẫu cùng `split_group` ở cùng tập và gọi rõ FPR mục tiêu hiệu chuẩn, không nhầm với FPR đo trên test.
 
 ## [3.2.0] - 2026-12-14
