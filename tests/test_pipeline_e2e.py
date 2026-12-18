@@ -1,4 +1,4 @@
-"""Kiểm thử end-to-end toàn bộ pipeline từ PDF thực -> PDF tô màu, HTML Dashboard & CSV."""
+"""Kiểm thử end-to-end toàn bộ pipeline từ PDF thực -> PDF tô màu, HTML Dashboard, CSV & JSON."""
 
 import csv
 import os
@@ -103,9 +103,11 @@ def test_full_pipeline_mock_mode_and_cli(tmp_path: Path):
     ann_pdf = Path(res["annotated_pdf"])
     html_report = Path(res["html_report"])
     csv_report = Path(res["csv_report"])
+    json_report = Path(res["json_report"])
     assert ann_pdf.is_file() and ann_pdf.stat().st_size > 1000
     assert html_report.is_file()
     assert csv_report.is_file()
+    assert json_report.is_file()
 
     # Xác minh PDF có highlight annotations (cả AI & Đạo văn)
     with fitz.open(str(ann_pdf)) as out_doc:

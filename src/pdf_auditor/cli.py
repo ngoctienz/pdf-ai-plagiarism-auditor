@@ -16,7 +16,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
         description="Công cụ hỗ trợ sàng lọc AI & đạo văn tiếng Việt cho PDF (kết quả mang tính tham khảo).",
     )
     p.add_argument("--pdf", required=True, help="Đường dẫn tới file PDF cần kiểm tra.")
-    p.add_argument("--ref-dir", default=None, help="Thư mục tài liệu tham khảo (.pdf/.txt) để đối chiếu đạo văn.")
+    p.add_argument("--ref-dir", default=None, help="Thư mục tài liệu tham khảo (.pdf/.docx/.txt) để đối chiếu đạo văn.")
     p.add_argument("--out-dir", default=None, help="Thư mục xuất kết quả (mặc định: cùng thư mục với file PDF).")
     p.add_argument("--min-words", type=int, default=40, help="Số từ tối thiểu của mỗi đoạn văn hợp lệ.")
     p.add_argument("--noise-t", type=int, default=25, help="Ngưỡng k-gram noise_t cho CopyDetect.")

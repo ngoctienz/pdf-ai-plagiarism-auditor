@@ -127,7 +127,7 @@ def run_web_plagiarism_layer(valid_pages: List[PageResult], config: AuditConfig)
     print(f"\n🌐 Đang quét Tầng 4C [Nguồn Internet — {engine_label}] trên {len(candidates)} câu đại diện...")
     ddg_blocked = False
 
-    for para, sent in tqdm(candidates, desc="Lớp 4C [Quét nguồn Internet]", unit="câu"):
+    for para, sent in tqdm(candidates, desc="Tầng 4C [Quét nguồn Internet]", unit="câu"):
         words = sent.split()
         query_phrase = " ".join(words[:14])
         hits: List[Dict[str, str]] = []

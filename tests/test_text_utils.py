@@ -1,4 +1,4 @@
-"""Kiểm thử đơn vị cho các tiện ích xử lý văn bản và lọc nhiễu chuẩn Turnitin."""
+"""Kiểm thử đơn vị cho các tiện ích xử lý văn bản và lọc nhiễu tài liệu."""
 
 from pdf_auditor.text_utils import (
     alpha_ratio,

@@ -39,6 +39,9 @@ tai_lieu_mau/
 *_report.csv
 *_full_audit_report.zip
 
+# Local assistant/workspace metadata
+.workbuddy-ai/
+
 # OS & IDE
 .DS_Store
 Thumbs.db

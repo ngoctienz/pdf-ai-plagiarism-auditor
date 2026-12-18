@@ -1,4 +1,4 @@
-"""Xuất báo cáo JSON có cấu trúc đầy đủ để tích hợp Web UI, API hoặc hệ thống chấm tự động."""
+"""Xuất báo cáo JSON có cấu trúc đầy đủ để tích hợp API hoặc hệ thống chấm tự động."""
 
 from __future__ import annotations
 
