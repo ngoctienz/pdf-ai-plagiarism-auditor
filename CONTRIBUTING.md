@@ -26,7 +26,6 @@ pytest -v
 | Nâng cấp Tầng 4A / 4B / 4C Đạo văn | `src/pdf_auditor/plagiarism/{verbatim,semantic,web}.py` |
 | Chỉnh giao diện (CSS/JS) hoặc bố cục Dashboard HTML | `src/pdf_auditor/reporting/assets.py` & `html_report.py` |
 | Thay đổi cột báo cáo CSV hoặc ghi chú trên PDF | `src/pdf_auditor/reporting/csv_report.py` & `annotator.py` |
-| Tùy biến giao diện Web kéo-thả (Gradio) | `src/pdf_auditor/web_ui.py` |
 | Thay đổi cấu trúc xuất dữ liệu JSON | `src/pdf_auditor/reporting/json_report.py` |
 | Tăng phiên bản phát hành (chỉ sửa 1 chỗ duy nhất) | `src/pdf_auditor/_version.py` + ghi mục mới trong `CHANGELOG.md` |
 | Hiệu chuẩn lại ngưỡng / đo độ chính xác | `benchmarks/benchmark.py` (xem `benchmarks/README.md`) |

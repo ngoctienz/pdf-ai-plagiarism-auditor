@@ -1,4 +1,4 @@
-"""PDF AI & Plagiarism Auditor — Hệ thống Kiểm tra AI & Đạo văn Tiếng Việt 4 lớp."""
+"""PDF AI & Plagiarism Auditor — Công cụ sàng lọc văn bản AI 3 lớp & Đạo văn 3 tầng tiếng Việt."""
 
 from ._version import __version__
 from .models import (

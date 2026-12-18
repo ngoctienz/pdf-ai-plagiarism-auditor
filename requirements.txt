@@ -1,26 +1,24 @@
+# Danh sách thư viện đầy đủ (tương đương `pip install -e ".[full]"`, trừ PyTorch — xem ghi chú cuối).
 # Core PDF & numerical processing
 PyMuPDF>=1.24.0,<2.0
 numpy>=1.24.0,<3.0
 tqdm>=4.66.0,<5.0
-pandas>=2.0.0,<3.0
 
-# Vietnamese NLP & Plagiarism Detection (Layers 3, 4A, 4B, 4C)
+# Vietnamese NLP & Plagiarism Detection (Lớp 3, Tầng 4A, 4B, 4C)
 pyvi>=0.1.1,<1.0
 copydetect>=0.5.0,<1.0
 sentence-transformers>=3.0.0,<6.0
 ddgs>=7.0.0,<10.0
 
-# LLM Inference (Layers 1 & 2)
+# LLM Inference (Lớp 1 & 2)
 transformers>=4.44.0,<5.0
 accelerate>=0.33.0,<2.0
 sentencepiece>=0.2.0,<1.0
 einops>=0.7.0,<1.0
-
-# Interactive Web UI (optional)
-gradio>=4.40.0,<6.0
+pandas>=2.0.0,<3.0
 
 # Note:
-# - PyTorch (torch) comes pre-installed on Google Colab GPU runtimes.
+# - PyTorch (torch>=2.1.0,<3.0) comes pre-installed on Google Colab GPU runtimes.
 #   For local GPU/CPU installs, install PyTorch following https://pytorch.org/get-started/locally/
-# - Binoculars (Layer 1) is pinned at commit c8ae2f90d50ee696418bc71d8d9e5020e5f9d7b8
+# - Binoculars (Lớp 1) is pinned at commit c8ae2f90d50ee696418bc71d8d9e5020e5f9d7b8
 #   and installed with --no-deps from https://github.com/ahans30/Binoculars.git

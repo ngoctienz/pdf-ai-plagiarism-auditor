@@ -94,7 +94,7 @@ def run_semantic_bge_layer(
                 try:
                     tag = "" if attempt == 1 else " [Thử tải lại sạch, tắt Xet]"
                     print(
-                        f"\n▶ Đang nạp Lớp 4B [Paraphrase / Ngữ nghĩa]: "
+                        f"\n▶ Đang nạp Tầng 4B [Paraphrase / Ngữ nghĩa]: "
                         f"{MODEL_EMBEDDING_SEMANTIC} (fp16, device={device_str}){tag}..."
                     )
                     rev = MODEL_REVISIONS.get(MODEL_EMBEDDING_SEMANTIC)
@@ -145,12 +145,12 @@ def run_semantic_bge_layer(
             target_embs = comb[: len(target_texts)]
             ref_embs = comb[len(target_texts) :] if mode == "external" else target_embs
         except Exception as exc:
-            print(f"⚠️  Lỗi Lớp 4B ({MODEL_EMBEDDING_SEMANTIC}): {exc}")
+            print(f"⚠️  Lỗi Tầng 4B ({MODEL_EMBEDDING_SEMANTIC}): {exc}")
             return "failed"
         finally:
             if st_model is not None:
                 del st_model
-            cleanup_vram(f"Lớp 4B [{MODEL_EMBEDDING_SEMANTIC}]")
+            cleanup_vram(f"Tầng 4B [{MODEL_EMBEDDING_SEMANTIC}]")
 
     if target_embs is None or ref_embs is None or ref_embs.shape[0] == 0:
         return engine_used

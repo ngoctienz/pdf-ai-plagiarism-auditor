@@ -24,7 +24,7 @@ def run_pipeline(
       1. Trích xuất PDF & lọc nhiễu, loại trừ trích dẫn/TLTK (`extract_pdf`)
       2. Chấm điểm AI 3 lớp tiếng Việt (`run_ai_detectors`)
       3. Kiểm tra Đạo văn 3 tầng (`run_plagiarism_check`)
-      4. Tô màu 5 lớp trực tiếp lên PDF (`generate_annotated_pdf`)
+      4. Tô màu 5 mã màu cảnh báo trực tiếp lên PDF (`generate_annotated_pdf`)
       5. Tổng hợp chỉ số & xuất HTML Dashboard + CSV + JSON
     """
     def _notify(ratio: float, msg: str) -> None:

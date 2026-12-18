@@ -384,7 +384,7 @@ def run_verbatim_plagiarism_layer(
 
             test_list = list(target_files.keys())
             compare_pool = list(ref_file_meta.keys()) if mode == "external" else test_list
-            for tf_str in tqdm(test_list, desc="Lớp 4A [CopyDetect nguyên văn]", unit="trang"):
+            for tf_str in tqdm(test_list, desc="Tầng 4A [CopyDetect nguyên văn]", unit="trang"):
                 p_num = target_files[tf_str]
                 fp_test = target_fps[tf_str]
                 for rf_str in compare_pool:
@@ -422,7 +422,7 @@ def run_verbatim_plagiarism_layer(
                             page_raw_matches[p_num].append((sp_s, sp_e, src_lbl, round(sim_test, 1)))
     else:
         p_nums = [p.page_num for p in valid_pages]
-        for p_num in tqdm(p_nums, desc="Lớp 4A [Winnowing dự phòng]", unit="trang"):
+        for p_num in tqdm(p_nums, desc="Tầng 4A [Winnowing dự phòng]", unit="trang"):
             txt_a = page_texts_masked[p_num]
             if mode == "external":
                 for rd in ref_docs:

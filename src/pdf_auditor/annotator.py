@@ -1,4 +1,4 @@
-"""Module 4: Tô màu trực tiếp 5 lớp cảnh báo và gắn chú thích lên file PDF."""
+"""Module 4: Tô màu trực tiếp 5 mã màu cảnh báo và gắn chú thích lên file PDF."""
 
 from __future__ import annotations
 

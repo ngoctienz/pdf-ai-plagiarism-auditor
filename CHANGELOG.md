@@ -4,10 +4,16 @@ Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây 
 
 ## [Unreleased]
 
+### Changed
+- Đồng bộ thuật ngữ toàn dự án: **Lớp 1–3** cho phát hiện AI, **Tầng 4A–4C** cho đạo văn; thống nhất mô tả CLI (`--ref-dir` hỗ trợ `.pdf`/`.docx`/`.txt`), `requirements.txt` khớp extras `[full]`, notebook Colab còn 3 ô và tài liệu README/CONTRIBUTING không còn tham chiếu giao diện Web.
+
+### Removed
+- Gỡ bỏ giao diện Web kéo-thả Gradio (`src/pdf_auditor/web_ui.py`, lệnh `pdf-auditor-ui`, extras `[ui]` và phụ thuộc `gradio` trong `[colab]`/`requirements.txt`, ô Bước 2A trong notebook Colab) — dự án chỉ còn CLI (`pdf-auditor`) và Python API (`run_pipeline`).
+
 ### Fixed
 - Gắn trạng thái "chưa đủ bằng chứng" khi thiếu neural coverage hoặc văn bản có độ tin cậy thấp; loại đoạn không có từ hiệu dụng khỏi trọng số AI cấp trang/báo cáo.
 - Không âm thầm chuyển đường dẫn tham khảo sai sang chế độ tự đối chiếu; thư mục có tồn tại nhưng trống được cảnh báo và chạy nội bộ. Không tô highlight lên dòng không khớp văn bản.
-- Rút notebook Colab còn bốn ô chính, gỡ ô benchmark khỏi luồng người dùng và sửa ô giao diện web tự nạp mã nguồn để tránh lỗi import.
+- Rút notebook Colab còn ba ô (hướng dẫn, Bước 1 và Bước 2), gỡ ô benchmark khỏi luồng người dùng.
 - Benchmark giữ các mẫu cùng `split_group` ở cùng tập và gọi rõ FPR mục tiêu hiệu chuẩn, không nhầm với FPR đo trên test.
 
 ## [3.2.0] - 2026-12-14

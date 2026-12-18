@@ -1,4 +1,4 @@
-"""Kiểm thử các nâng cấp độ chính xác & giao diện Web UI ở phiên bản v3.2.0."""
+"""Kiểm thử các nâng cấp độ chính xác ở phiên bản v3.2.0."""
 
 import importlib.util
 import json
@@ -16,7 +16,6 @@ from pdf_auditor.annotator import _dedupe_quads, locate_text_quads
 from pdf_auditor.extractor import extract_pdf
 from pdf_auditor.models import PageResult, ParagraphResult
 from pdf_auditor.plagiarism.verbatim import _safe_lower, read_reference_file
-from pdf_auditor.web_ui import run_ui_audit
 
 
 def _load_benchmark_module():
@@ -156,48 +155,6 @@ def test_annotator_does_not_highlight_fallback_lines(tmp_path: Path):
             [(60, 80, 520, 100)],
         )
     assert quads == []
-
-
-def test_web_ui_handler_end_to_end(tmp_path: Path):
-    pdf_path = tmp_path / "ui_sample.pdf"
-    doc = fitz.open()
-    pg = doc.new_page()
-    pg.insert_textbox(
-        fitz.Rect(60, 80, 530, 360),
-        "Trong dot khao sat tai ba xuong co khi o Hai Phong thang truoc, chung toi ghi nhan thoi gian cho "
-        "may cat CNC trung binh len toi 18 phut moi ca. Nguyen nhan khong nam o phan cung ma do quy trinh "
-        "ban giao ban ve giay bi chong cheo giua to thiet ke va kho vat tu. Khi nhom thu nghiem quet ma QR "
-        "truc tiep tai ban gia cong, ty le sai lech phoi giam xuong con 1.9 phan tram sau hai tuan.",
-        fontsize=11,
-    )
-    doc.save(str(pdf_path))
-    doc.close()
-
-    summary_md, preview_html, zip_p, pdf_p, html_p, csv_p, json_p = run_ui_audit(
-        pdf_file=str(pdf_path),
-        ref_files=None,
-        enable_web_check=False,
-        exclude_quotes=True,
-        exclude_references=True,
-        enable_sentence_drilldown=True,
-        min_words=30,
-        semantic_threshold=0.85,
-        web_max_queries=10,
-        batch_size=8,
-        mock_ai=True,
-    )
-    assert "ui_sample.pdf" in summary_md
-    assert "<iframe" in preview_html and "srcdoc=" in preview_html
-    for fp in (zip_p, pdf_p, html_p, csv_p, json_p):
-        assert fp and Path(fp).is_file()
-    with zipfile.ZipFile(zip_p, "r") as zf:
-        names = set(zf.namelist())
-    assert {
-        "ui_sample_annotated.pdf",
-        "ui_sample_report.html",
-        "ui_sample_report.csv",
-        "ui_sample_report.json",
-    }.issubset(names)
 
 
 def test_benchmark_split_keeps_related_documents_together():

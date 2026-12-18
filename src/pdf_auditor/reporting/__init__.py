@@ -1,4 +1,4 @@
-"""Module 5: Tổng hợp thống kê, xuất CSV và Dashboard HTML."""
+"""Module 5: Tổng hợp thống kê, xuất CSV, JSON và Dashboard HTML."""
 
 from .csv_report import generate_csv_report
 from .html_report import generate_html_report, render_rich_paragraph_body

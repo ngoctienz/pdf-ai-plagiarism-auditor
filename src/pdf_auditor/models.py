@@ -174,17 +174,17 @@ class ParagraphResult:
     confidence_reasons: List[str] = field(default_factory=list)
     effective_word_count: int = 0
 
-    # Lớp 4A: Copy nguyên văn (CopyDetect)
+    # Tầng 4A: Copy nguyên văn (CopyDetect)
     plagiarism_pct: float = 0.0
     is_plagiarized: bool = False
     plagiarism_matches: List[PlagiarismMatch] = field(default_factory=list)
 
-    # Lớp 4B: Paraphrase / Ngữ nghĩa (BGE-M3)
+    # Tầng 4B: Paraphrase / Ngữ nghĩa (BGE-M3)
     semantic_max_pct: float = 0.0
     is_paraphrased: bool = False
     semantic_matches: List[SemanticMatch] = field(default_factory=list)
 
-    # Lớp 4C: Trùng nguồn Internet (Web Check)
+    # Tầng 4C: Trùng nguồn Internet (Web Check)
     web_max_pct: float = 0.0
     is_web_plagiarized: bool = False
     web_matches: List[WebPlagiarismMatch] = field(default_factory=list)
