@@ -107,18 +107,27 @@ def test_missing_torch_degrades_to_stylometry(monkeypatch):
     assert page.paragraphs[0].ai_level != "high"
 
 
-def test_invalid_reference_directory_fails_instead_of_self_fallback(tmp_path):
+def test_empty_reference_directory_warns_and_runs_self_check(tmp_path, capsys):
     from pdf_auditor.plagiarism import run_plagiarism_check
 
     page = _page([NORMAL])
-    missing = tmp_path / "missing"
-    with pytest.raises(ValueError, match="không tồn tại"):
-        run_plagiarism_check([page], str(missing), AuditConfig(pdf_path="x.pdf"))
-
     empty_refs = tmp_path / "empty_refs"
     empty_refs.mkdir()
-    with pytest.raises(ValueError, match="Không tìm thấy"):
-        run_plagiarism_check([page], str(empty_refs), AuditConfig(pdf_path="x.pdf"))
+    mode, *_ = run_plagiarism_check(
+        [page], str(empty_refs), AuditConfig(pdf_path="x.pdf", mock_ai=True)
+    )
+    assert mode == "self"
+    assert "chuyển sang chế độ đối chiếu nội bộ" in capsys.readouterr().out
+
+
+def test_missing_reference_directory_still_fails(tmp_path):
+    from pdf_auditor.plagiarism import run_plagiarism_check
+
+    page = _page([NORMAL])
+    with pytest.raises(ValueError, match="không tồn tại"):
+        run_plagiarism_check(
+            [page], str(tmp_path / "missing"), AuditConfig(pdf_path="x.pdf")
+        )
 
 
 def test_skipped_ai_is_reported_as_insufficient():

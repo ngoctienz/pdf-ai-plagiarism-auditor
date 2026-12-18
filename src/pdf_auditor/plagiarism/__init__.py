@@ -48,7 +48,10 @@ def run_plagiarism_check(
                 if fpath.suffix.lower() in (".pdf", ".txt", ".docx") and fpath.resolve() != input_pdf_resolved:
                     ref_files.append(fpath)
         if not ref_files:
-            raise ValueError("Không tìm thấy PDF, TXT hoặc DOCX trong thư mục tài liệu tham khảo.")
+            print(
+                "⚠️  Thư mục tham khảo không có PDF/TXT/DOCX; "
+                "chuyển sang chế độ đối chiếu nội bộ giữa các trang."
+            )
 
     mode = "external" if ref_files else "self"
     print(
