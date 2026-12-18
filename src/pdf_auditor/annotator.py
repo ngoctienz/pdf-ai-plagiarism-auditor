@@ -76,8 +76,7 @@ def locate_text_quads(
                         sub_found = page.search_for(sub, clip=clip_rect, quads=True)
                         if sub_found:
                             quads.extend(sub_found)
-    if not quads and fallback_line_bboxes:
-        quads = [fitz.Rect(lb).quad for lb in fallback_line_bboxes]
+    # Do not highlight nearby lines when text lookup fails; that can attribute unrelated text.
     return _dedupe_quads(quads)
 
 
@@ -100,15 +99,7 @@ def _add_safe_highlight(
         annot.set_info(title=title, subject=subject, content=content)
         annot.update()
     except Exception:
-        for lb in fallback_lines:
-            try:
-                annot = pdf_page.add_highlight_annot(fitz.Rect(lb))
-                annot.set_colors(stroke=color)
-                annot.set_opacity(opacity)
-                annot.set_info(title=title, subject=subject, content=content)
-                annot.update()
-            except Exception:
-                pass
+        return
 
 
 def generate_annotated_pdf(
@@ -162,9 +153,7 @@ def generate_annotated_pdf(
 
                 if para.is_plagiarized and para.plagiarism_matches:
                     for m in para.plagiarism_matches:
-                        m_quads = locate_text_quads(pdf_page, m.matched_text, para.bbox) or [
-                            fitz.Rect(lb).quad for lb in para.line_bboxes[:2]
-                        ]
+                        m_quads = locate_text_quads(pdf_page, m.matched_text, para.bbox)
                         comment = (
                             f"[COPY NGUYÊN VĂN — COPYDETECT]\n"
                             f"• Nguồn: {m.source_label}\n"
@@ -204,9 +193,7 @@ def generate_annotated_pdf(
 
                 if para.is_web_plagiarized and para.web_matches:
                     wm = para.web_matches[0]
-                    w_quads = locate_text_quads(pdf_page, wm.matched_sentence, para.bbox) or [
-                        fitz.Rect(lb).quad for lb in para.line_bboxes[:2]
-                    ]
+                    w_quads = locate_text_quads(pdf_page, wm.matched_sentence, para.bbox)
                     comment = (
                         f"[TRÙNG NGUỒN INTERNET — TẦNG 4C]\n"
                         f"• Nguồn: {wm.title}\n"

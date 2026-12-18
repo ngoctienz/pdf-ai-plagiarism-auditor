@@ -102,13 +102,22 @@ def _rank_page_risk(p: PageResult) -> Tuple[int, float, float, float]:
         + (2 if p.paraphrase_count > 0 else 0)
         + (1 if p.ai_level == "medium" else 0)
     )
-    return (prio, p.ensemble_ai_prob, max(p.plagiarism_pct, p.web_max_pct), p.semantic_max_pct)
+    return (
+        prio,
+        p.ensemble_ai_prob if p.ai_level != "insufficient" else 0.0,
+        max(p.plagiarism_pct, p.web_max_pct),
+        p.semantic_max_pct,
+    )
 
 
 def _render_chart_bars(valid_pages: List[PageResult]) -> str:
     chart_bars = []
     for p in valid_pages:
-        ai_h = max(4, min(100, int(round(p.ensemble_ai_prob))))
+        ai_h = (
+            max(4, min(100, int(round(p.ensemble_ai_prob))))
+            if p.ai_level != "insufficient"
+            else 0
+        )
         plag_h = min(100, int(round(p.plagiarism_pct)))
         sem_h = min(100, int(round(p.semantic_max_pct))) if p.paraphrase_count > 0 else 0
         web_h = min(100, int(round(p.web_max_pct))) if p.web_match_count > 0 else 0
@@ -183,8 +192,10 @@ def _render_paragraph_card(pa: ParagraphResult) -> str:
         badges.append(
             f'<span class="pill pill-amber">🟡 AI TB: {pa.ensemble_ai_prob:.1f}% ({pa.model_votes}/{pa.active_models})</span>'
         )
+    elif pa.ai_level == "insufficient":
+        badges.append('<span class="pill pill-muted">⚪ Chưa đủ bằng chứng neural</span>')
     else:
-        badges.append(f'<span class="pill pill-green">⚪ Tự nhiên: {pa.ensemble_ai_prob:.1f}%</span>')
+        badges.append(f'<span class="pill pill-green">⚪ Chưa thấy dấu hiệu AI: {pa.ensemble_ai_prob:.1f}%</span>')
     if pa.confidence == "low":
         reason = html_lib.escape(", ".join(pa.confidence_reasons) or "ít văn bản hiệu dụng")
         badges.append(f'<span class="pill">⚠️ Độ tin cậy thấp: {reason}</span>')
@@ -262,19 +273,26 @@ def _render_page_cards(valid_pages: List[PageResult]) -> Tuple[str, str]:
                 for pa in p.paragraphs
             )
         )
+        ai_nav = "AI chưa đủ căn cứ" if p.ai_level == "insufficient" else f"AI {p.ensemble_ai_prob:.0f}%"
         page_opts.append(
             f'<option value="page-{p.page_num}">Trang PDF {p.page_num} '
-            f'(AI {p.ensemble_ai_prob:.0f}% | Copy {p.plagiarism_pct:.0f}% | Web {p.web_max_pct:.0f}%)</option>'
+            f'({ai_nav} | Copy {p.plagiarism_pct:.0f}% | Web {p.web_max_pct:.0f}%)</option>'
         )
         p_blocks = [_render_paragraph_card(pa) for pa in p.paragraphs]
-        p_ai_cls = "pill-red" if p.ai_level == "high" else ("pill-amber" if p.ai_level == "medium" else "pill-green")
+        p_ai_cls = (
+            "pill-red" if p.ai_level == "high"
+            else "pill-amber" if p.ai_level == "medium"
+            else "pill-muted" if p.ai_level == "insufficient"
+            else "pill-green"
+        )
+        p_ai_text = "AI: Chưa đủ bằng chứng" if p.ai_level == "insufficient" else f"AI: {p.ensemble_ai_prob:.1f}% ({p.model_votes}/{p.active_models})"
         p_web_pill = f'<span class="pill pill-orange">Web: {p.web_match_count} đoạn</span>' if p.web_match_count > 0 else ""
 
         page_cards.append(
             f'<section class="page-card" id="page-{p.page_num}" data-has-alert="{"1" if has_alert else "0"}">'
             f'<div class="page-card-head"><div><div class="page-title-row">'
             f'<h3>Trang PDF #{p.page_num}</h3>'
-            f'<span class="pill {p_ai_cls}">AI: {p.ensemble_ai_prob:.1f}% ({p.model_votes}/{p.active_models})</span>'
+            f'<span class="pill {p_ai_cls}">{p_ai_text}</span>'
             f'<span class="pill {"pill-purple" if p.plagiarism_pct > 0 else "pill-muted"}">Copy: {p.plagiarism_pct:.1f}%</span>'
             f'<span class="pill {"pill-blue" if p.paraphrase_count > 0 else "pill-muted"}">BGE-M3: {p.semantic_max_pct:.1f}%</span>'
             f'{p_web_pill}'
@@ -307,7 +325,13 @@ def generate_html_report(
     ) or '<tr><td colspan="3">Không có trang bị bỏ qua.</td></tr>'
 
     total_ai_flagged = summary.high_ai_paragraphs + summary.medium_ai_paragraphs
-    ai_val_color = "#dc2626" if summary.overall_ai_pct >= 50 else ("#d97706" if summary.overall_ai_pct >= 25 else "#16a34a")
+    ai_display = f"{summary.overall_ai_pct:.1f}%" if summary.ai_scored_paragraphs else "Chưa đủ dữ liệu"
+    ai_val_color = (
+        "#64748b" if not summary.ai_scored_paragraphs
+        else "#dc2626" if summary.overall_ai_pct >= 50
+        else "#d97706" if summary.overall_ai_pct >= 25
+        else "#16a34a"
+    )
     ai_donut_color = "#dc2626" if summary.overall_ai_pct >= 50 else "#d97706"
 
     html_doc = f"""<!DOCTYPE html>
@@ -334,13 +358,14 @@ def generate_html_report(
 Điểm AI là chỉ số heuristic chưa được hiệu chuẩn trên tập dữ liệu tiếng Việt có nhãn; văn bản người viết trang trọng,
 văn dịch hoặc văn kỹ thuật có thể bị gắn cờ nhầm (dương tính giả), và văn AI đã chỉnh sửa có thể lọt lưới.
 Không dùng báo cáo này làm căn cứ duy nhất để kết luận gian lận học thuật — cần đối chiếu bản nháp, nguồn trích dẫn
-và trao đổi trực tiếp với tác giả.</div></div>
+và trao đổi trực tiếp với tác giả.</div>
+<div class="disclaimer">ℹ️ Có {summary.insufficient_ai_paragraphs} đoạn chưa đủ bằng chứng neural để đưa ra mức AI; các đoạn này không được tính vào điểm AI tổng hợp.</div></div>
 
 <main class="container main">
   <section class="kpi-grid">
     <div class="card kpi-card"><div><div class="kpi-label">Điểm AI trung bình (trọng số từ)</div>
-      <div class="kpi-value" style="color:{ai_val_color}">{summary.overall_ai_pct:.1f}%</div>
-      <div class="kpi-sub">🔴 {summary.high_ai_paragraphs} cao · 🟡 {summary.medium_ai_paragraphs} TB</div></div>
+      <div class="kpi-value" style="color:{ai_val_color}">{ai_display}</div>
+      <div class="kpi-sub">🔴 {summary.high_ai_paragraphs} cao · 🟡 {summary.medium_ai_paragraphs} TB · ⚪ {summary.insufficient_ai_paragraphs} chưa đủ căn cứ</div></div>
       {_svg_donut(summary.overall_ai_pct, ai_donut_color)}</div>
 
     <div class="card kpi-card"><div><div class="kpi-label">Copy Nguyên văn (4A)</div>

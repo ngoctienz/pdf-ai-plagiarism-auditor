@@ -48,7 +48,12 @@ def _safe_cell(value):
 def generate_csv_report(pages: List[PageResult], output_csv_path: str) -> str:
     """Ghi báo cáo chi tiết từng trang và từng đoạn văn ra file CSV."""
     os.makedirs(os.path.dirname(os.path.abspath(output_csv_path)), exist_ok=True)
-    ai_lbl = {"high": "Cao (Do)", "medium": "Trung binh (Vang)", "low": "An toan"}
+    ai_lbl = {
+        "high": "Cao (Do)",
+        "medium": "Trung binh (Vang)",
+        "low": "Chua co dau hieu",
+        "insufficient": "Chua du bang chung neural",
+    }
 
     with open(output_csv_path, "w", newline="", encoding="utf-8-sig") as f:
         _raw_writer = csv.writer(f)

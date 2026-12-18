@@ -30,7 +30,8 @@ def build_audit_summary(
     if tot_w > 0:
         # Điểm AI tổng: trọng số theo từ hiệu dụng, đoạn độ tin cậy thấp giảm nửa trọng số.
         ai_weights = [
-            (pa.effective_word_count or pa.word_count) * (0.5 if pa.confidence == "low" else 1.0)
+            pa.effective_word_count * (0.5 if pa.confidence == "low" else 1.0)
+            if pa.ai_level != "insufficient" else 0.0
             for pa in all_paras
         ]
         overall_ai = round(
@@ -90,4 +91,6 @@ def build_audit_summary(
         low_confidence_paragraphs=sum(1 for pa in all_paras if pa.confidence == "low"),
         omitted_short_paragraphs=sum(p.omitted_short_paragraphs for p in valid_pages),
         omitted_short_words=sum(p.omitted_short_words for p in valid_pages),
+        insufficient_ai_paragraphs=sum(1 for pa in all_paras if pa.ai_level == "insufficient"),
+        ai_scored_paragraphs=sum(1 for pa in all_paras if pa.ai_level != "insufficient"),
     )
