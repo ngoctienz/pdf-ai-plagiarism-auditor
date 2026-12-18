@@ -25,48 +25,27 @@ def _shrink_to_neutral(prob: float, effective_words: Optional[int]) -> float:
 
     Nghiên cứu hiệu chuẩn theo độ dài cho thấy ngưỡng đặt trên văn dài gây
     FPR tăng mạnh ở văn ngắn; shrinkage là cách hiệu chuẩn mềm tương đương.
+    Văn bản có 0 từ hiệu dụng (toàn bộ bị che) không mang bằng chứng -> trả 50%.
     """
-    if not effective_words or effective_words >= 300:
+    if effective_words is None or effective_words >= 300:
         return prob
+    if effective_words <= 0:
+        return 50.0
     factor = effective_words / (effective_words + 40.0)
     return round(50.0 + (prob - 50.0) * factor, 1)
 
 
-def compute_ensemble_metrics(
-    bino_raw: Optional[float],
-    fastdetect_raw: Optional[float],
+def compute_ensemble_from_probs(
+    bino_prob: Optional[float],
+    fd_prob: Optional[float],
     stylo_prob: Optional[float],
     config: AuditConfig,
-    effective_words: Optional[int] = None,
 ) -> Tuple[Optional[float], Optional[float], float, int, int, str]:
-    """
-    Tổng hợp xác suất AI từ 3 lớp độc lập theo trọng số:
-      - Lớp 1 Binoculars     : 45%
-      - Lớp 2 Fast-DetectGPT : 40%
-      - Lớp 3 Stylometry-VN  : 15%
+    """Tổng hợp Ensemble từ 3 xác suất AI ĐÃ hiệu chuẩn (thang 0..100).
 
-    Phân mức cảnh báo:
-      - high   (Đỏ)  : ensemble >= 75% VÀ >= 2/3 lớp đồng thuận báo động
-      - medium (Vàng): ensemble >= 55% HOẶC ít nhất 1 lớp báo động mạnh
-      - low    (An toàn)
+    Dùng chung cho cấp đoạn (sau khi chuyển điểm thô + shrinkage) và cấp trang
+    (trung bình có trọng số xác suất các đoạn — không hiệu chuẩn lại lần 2).
     """
-    bino_prob = (
-        _shrink_to_neutral(
-            binoculars_score_to_prob(bino_raw, config.bino_midpoint, config.bino_slope),
-            effective_words,
-        )
-        if bino_raw is not None
-        else None
-    )
-    fd_prob = (
-        _shrink_to_neutral(
-            fastdetect_score_to_prob(fastdetect_raw, config.fastdetect_midpoint, config.fastdetect_slope),
-            effective_words,
-        )
-        if fastdetect_raw is not None
-        else None
-    )
-
     weighted_parts: List[Tuple[float, float]] = []
     votes, active, strong_single = 0, 0, False
     neural_votes, neural_active = 0, 0
@@ -96,8 +75,8 @@ def compute_ensemble_metrics(
         active += 1
         if stylo_prob >= config.stylometry_vote_prob:
             votes += 1
-        if stylo_prob >= config.stylometry_strong_prob:
-            strong_single = True
+        # Stylometry chỉ đóng góp 15% và hiệu chuẩn trên miền khác: không cho
+        # một mình nó đẩy mức "trung bình" khi cả 2 lớp neural đều thấp.
 
     if not weighted_parts:
         return bino_prob, fd_prob, 0.0, 0, 0, "insufficient"
@@ -121,3 +100,40 @@ def compute_ensemble_metrics(
         level = "low"
 
     return bino_prob, fd_prob, ensemble, votes, active, level
+
+
+def compute_ensemble_metrics(
+    bino_raw: Optional[float],
+    fastdetect_raw: Optional[float],
+    stylo_prob: Optional[float],
+    config: AuditConfig,
+    effective_words: Optional[int] = None,
+) -> Tuple[Optional[float], Optional[float], float, int, int, str]:
+    """
+    Tổng hợp xác suất AI từ 3 lớp độc lập theo trọng số:
+      - Lớp 1 Binoculars     : 45%
+      - Lớp 2 Fast-DetectGPT : 40%
+      - Lớp 3 Stylometry-VN  : 15%
+
+    Phân mức cảnh báo:
+      - high   (Đỏ)  : ensemble >= 75% VÀ >= 2/3 lớp đồng thuận báo động
+      - medium (Vàng): ensemble >= 55% HOẶC ít nhất 1 lớp neural báo động mạnh
+      - low    (An toàn)
+    """
+    bino_prob = (
+        _shrink_to_neutral(
+            binoculars_score_to_prob(bino_raw, config.bino_midpoint, config.bino_slope),
+            effective_words,
+        )
+        if bino_raw is not None
+        else None
+    )
+    fd_prob = (
+        _shrink_to_neutral(
+            fastdetect_score_to_prob(fastdetect_raw, config.fastdetect_midpoint, config.fastdetect_slope),
+            effective_words,
+        )
+        if fastdetect_raw is not None
+        else None
+    )
+    return compute_ensemble_from_probs(bino_prob, fd_prob, stylo_prob, config)

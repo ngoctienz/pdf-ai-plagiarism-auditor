@@ -2,12 +2,22 @@
 
 import unicodedata
 
-from pdf_auditor.ai_detectors import compute_ensemble_metrics, compute_stylometry_vn
+import pymupdf as fitz
+
+from pdf_auditor.ai_detectors import (
+    binoculars_score_to_prob,
+    compute_ensemble_from_probs,
+    compute_ensemble_metrics,
+    compute_stylometry_vn,
+    fastdetect_score_to_prob,
+)
 from pdf_auditor.ai_detectors.ensemble import run_ai_detectors
+from pdf_auditor.cli import parse_args
+from pdf_auditor.extractor import extract_pdf
 from pdf_auditor.models import AuditConfig, PageResult, ParagraphResult
 from pdf_auditor.plagiarism.semantic import run_semantic_bge_layer
 from pdf_auditor.plagiarism.verbatim import read_reference_file, winnowing_fallback_compare
-from pdf_auditor.plagiarism.web import compute_sentence_snippet_similarity
+from pdf_auditor.plagiarism.web import compute_sentence_snippet_similarity, select_web_query_candidates
 from pdf_auditor.text_utils import analysis_text, normalize_unicode, text_confidence
 
 AI_LONG = (
@@ -132,3 +142,84 @@ def test_web_similarity_sequence_beats_bag_of_words():
     sim_shuffled, _ = compute_sentence_snippet_similarity(sentence, shuffled)
     assert sim_exact > 85
     assert sim_exact > sim_shuffled + 15
+
+
+def test_zero_effective_words_shrinks_neural_probs_to_neutral():
+    cfg = AuditConfig(pdf_path="x.pdf")
+    bino, fd, ens, _votes, _active, level = compute_ensemble_metrics(0.75, 2.8, 99.0, cfg, effective_words=0)
+    assert bino == 50.0 and fd == 50.0
+    assert ens < 60.0
+    assert level != "high"
+
+
+def test_ensemble_from_probs_matches_metrics_without_shrinkage():
+    cfg = AuditConfig(pdf_path="x.pdf")
+    via_raw = compute_ensemble_metrics(0.75, 2.8, 82.0, cfg, effective_words=500)
+    via_probs = compute_ensemble_from_probs(
+        binoculars_score_to_prob(0.75), fastdetect_score_to_prob(2.8), 82.0, cfg
+    )
+    assert via_raw == via_probs
+
+
+def test_stylometry_strong_alone_does_not_force_medium():
+    cfg = AuditConfig(pdf_path="x.pdf")
+    *_, level = compute_ensemble_metrics(1.2, 0.1, 99.0, cfg)
+    assert level == "low"
+
+
+def test_page_score_is_weighted_average_of_paragraph_probs():
+    short_ai = (
+        "Trong bối cảnh chuyển đổi số, giải pháp tối ưu đóng vai trò quan trọng. "
+        "Ngoài ra, hệ thống mang lại nhiều lợi ích một cách toàn diện và hiệu quả. "
+        "Bên cạnh đó, nền tảng vững chắc góp phần nâng cao năng suất lao động."
+    )
+    page = _page([short_ai, short_ai.replace("năng suất", "chất lượng")])
+    run_ai_detectors([page], AuditConfig(pdf_path="x.pdf", mock_ai=True))
+    max_para = max(p.ensemble_ai_prob for p in page.paragraphs)
+    # Trang không được "thổi phồng" cao hơn mọi đoạn con sau khi đoạn ngắn bị shrinkage.
+    assert page.ensemble_ai_prob <= max_para + 0.2
+    assert page.ai_level == "insufficient"
+
+
+def test_semantic_keeps_paraphrase_signal_on_verbatim_paragraph():
+    ref_text = (
+        "Chương trình đào tạo kỹ năng số cho giáo viên tiểu học được triển khai tại "
+        "ba tỉnh miền núi phía Bắc trong năm học vừa qua với sự tham gia của hơn "
+        "hai nghìn học viên đến từ các trường vùng sâu vùng xa."
+    )
+    page = _page([ref_text])
+    para = page.paragraphs[0]
+    para.is_plagiarized = True
+    cfg = AuditConfig(pdf_path="x.pdf", mock_ai=True)
+    run_semantic_bge_layer([page], "external", [{"label": "ref.txt", "text": ref_text}], cfg)
+    assert para.is_paraphrased
+
+
+def test_web_candidates_take_multiple_sentences_per_page_and_round_robin():
+    s1 = "Trong dot khao sat tai ba xuong co khi o Hai Phong thang truoc chung toi ghi nhan thoi gian cho may cat CNC trung binh len toi 18 phut moi ca."
+    s2 = "Khi nhom thu nghiem quet ma QR truc tiep tai ban gia cong ty le sai lech phoi giam xuong con 1.9 phan tram sau hai tuan."
+    s3 = "Nguyen nhan khong nam o phan cung ma do quy trinh ban giao ban ve giay bi chong cheo giua to thiet ke va kho vat tu."
+    p1 = _page([s1, s2, s3], page_num=1)
+    p2 = _page([s1.replace("Hai Phong", "Da Nang"), s2.replace("1.9", "2.4")], page_num=2)
+    cands = select_web_query_candidates([p1, p2], max_queries=3)
+    assert len(cands) == 3
+    assert [para.page_num for para, _ in cands] == [1, 2, 1]
+
+    # Không chọn lại đoạn đã bị gắn cờ nguyên văn và khử câu trùng trong cùng trang
+    p1.paragraphs[0].is_plagiarized = True
+    p1.paragraphs[1].text = p1.paragraphs[2].text
+    cands2 = select_web_query_candidates([p1], max_queries=10)
+    assert len(cands2) == 1 and cands2[0][0].para_index in (2, 3)
+
+
+def test_ocr_flag_and_image_only_pdf_do_not_crash(tmp_path):
+    assert parse_args(["--pdf", "x.pdf"]).enable_ocr is False
+    assert parse_args(["--pdf", "x.pdf", "--ocr"]).enable_ocr is True
+
+    pdf_path = tmp_path / "blank.pdf"
+    doc = fitz.open()
+    doc.new_page()
+    doc.save(str(pdf_path))
+    doc.close()
+    pages = extract_pdf(str(pdf_path), AuditConfig(pdf_path=str(pdf_path), enable_ocr=True))
+    assert len(pages) == 1 and not pages[0].is_valid
