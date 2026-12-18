@@ -37,7 +37,9 @@ def run_plagiarism_check(
 
     input_pdf_resolved = Path(config.pdf_path).resolve()
     ref_files: List[Path] = []
-    if ref_dir and os.path.isdir(ref_dir):
+    if ref_dir:
+        if not os.path.isdir(ref_dir):
+            raise ValueError(f"Thư mục tài liệu tham khảo không tồn tại hoặc không truy cập được: {ref_dir}")
         for root, _, files in os.walk(ref_dir):
             for fname in sorted(files):
                 if fname.startswith("."):
@@ -45,6 +47,8 @@ def run_plagiarism_check(
                 fpath = Path(root) / fname
                 if fpath.suffix.lower() in (".pdf", ".txt", ".docx") and fpath.resolve() != input_pdf_resolved:
                     ref_files.append(fpath)
+        if not ref_files:
+            raise ValueError("Không tìm thấy PDF, TXT hoặc DOCX trong thư mục tài liệu tham khảo.")
 
     mode = "external" if ref_files else "self"
     print(
@@ -76,7 +80,7 @@ def run_plagiarism_check(
                 ref_docs.append({"id": idx, "name": rpath.name, "text": rtext, "offsets": roffsets})
                 all_ref_chunks.extend(rchunks)
         if not ref_docs:
-            mode = "self"
+            raise ValueError("Không đọc được nội dung tham khảo đủ dài để đối chiếu; kiểm tra các file đầu vào.")
 
     verbatim_engine = run_verbatim_plagiarism_layer(
         valid_pages, page_texts_masked, page_para_spans, mode, ref_docs, config

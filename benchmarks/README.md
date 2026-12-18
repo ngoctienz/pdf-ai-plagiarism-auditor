@@ -11,7 +11,9 @@ harness đo để mọi thay đổi ngưỡng/trọng số đều có số liệ
 python benchmarks/benchmark.py --source iccsies --scorer stylometry \
     --out benchmarks/results_iccsies_stylometry.json
 
-# Dữ liệu riêng (JSONL/CSV: text + label, 0 = người, 1 = AI)
+# Dữ liệu riêng (JSONL/CSV: text + label, 0 = người, 1 = AI).
+# Nếu có, cung cấp thêm split_group/source_id/document_id/article_id/original_id
+# để giữ mẫu cùng bài/nguồn ở cùng một tập.
 python benchmarks/benchmark.py --data my_data.jsonl --scorer stylometry
 
 # Chạy hiệu chuẩn thật các lớp neural trên Google Colab GPU và xuất điểm thô
@@ -29,7 +31,15 @@ Khi chạy `--scorer binoculars`, `--scorer fastdetect` hoặc `--scorer ensembl
 
 Harness báo cáo AUROC, ECE/Brier, AUROC theo độ dài văn bản, và các điểm vận
 hành: ngưỡng được chọn trên **tập hiệu chuẩn** theo FPR mục tiêu (1%/5%/10%)
-rồi đánh giá trên **tập kiểm tra** riêng — không chọn ngưỡng trên tập báo cáo.
+rồi đánh giá trên **tập kiểm tra** riêng — không chọn ngưỡng trên tập báo cáo. Tên
+`calibration_fpr_target=...` là mục tiêu trên tập hiệu chuẩn; FPR được báo trong
+kết quả test có thể cao hơn mục tiêu này.
+
+Khi dữ liệu có ID nhóm (`split_group`, `source_id`, `document_id`, `article_id`
+hoặc `original_id`), harness giữ các mẫu cùng nhóm cùng một tập. Nếu không có ID
+nhóm, kết quả sẽ cảnh báo rằng việc chia ngẫu nhiên không loại trừ rò rỉ giữa
+các mẫu liên quan. Dữ liệu ICCIES hiện tại không được coi là group-safe nếu không
+có metadata nguồn phù hợp.
 
 ## Nguồn dữ liệu gợi ý
 

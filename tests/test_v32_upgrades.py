@@ -140,6 +140,24 @@ def test_annotator_quads_deduplicated(tmp_path: Path):
         assert len(_dedupe_quads(q1 + q1)) == len(q1)
 
 
+def test_annotator_does_not_highlight_fallback_lines(tmp_path: Path):
+    pdf_path = tmp_path / "no_match.pdf"
+    doc = fitz.open()
+    pg = doc.new_page()
+    pg.insert_textbox(fitz.Rect(60, 80, 520, 140), "Văn bản này không khớp với câu cần tìm.", fontsize=11)
+    doc.save(str(pdf_path))
+    doc.close()
+
+    with fitz.open(str(pdf_path)) as d:
+        quads = locate_text_quads(
+            d[0],
+            "Một câu không tồn tại trong trang PDF này.",
+            (50, 70, 530, 150),
+            [(60, 80, 520, 100)],
+        )
+    assert quads == []
+
+
 def test_web_ui_handler_end_to_end(tmp_path: Path):
     pdf_path = tmp_path / "ui_sample.pdf"
     doc = fitz.open()
@@ -180,6 +198,26 @@ def test_web_ui_handler_end_to_end(tmp_path: Path):
         "ui_sample_report.csv",
         "ui_sample_report.json",
     }.issubset(names)
+
+
+def test_benchmark_split_keeps_related_documents_together():
+    bench = _load_benchmark_module()
+    rows = [
+        {"text": "human source A", "label": 0, "split_group": "A"},
+        {"text": "AI rewrite A", "label": 1, "split_group": "A"},
+        {"text": "human source B", "label": 0, "split_group": "B"},
+        {"text": "AI rewrite B", "label": 1, "split_group": "B"},
+        {"text": "human source C", "label": 0, "split_group": "C"},
+        {"text": "AI rewrite C", "label": 1, "split_group": "C"},
+        {"text": "human source D", "label": 0, "split_group": "D"},
+        {"text": "AI rewrite D", "label": 1, "split_group": "D"},
+    ]
+    calib, test = bench.stratified_split(rows, [], seed=42)
+    calib_groups = {rows[i]["split_group"] for i in calib}
+    test_groups = {rows[i]["split_group"] for i in test}
+    assert calib_groups and test_groups
+    assert calib_groups.isdisjoint(test_groups)
+    assert calib == bench.stratified_split(rows, [], seed=42)[0]
 
 
 def test_benchmark_neural_scorer_fails_loudly_without_torch(monkeypatch):

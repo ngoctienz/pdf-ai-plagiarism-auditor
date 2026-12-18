@@ -269,3 +269,5 @@ class AuditSummary:
     low_confidence_paragraphs: int = 0
     omitted_short_paragraphs: int = 0
     omitted_short_words: int = 0
+    insufficient_ai_paragraphs: int = 0
+    ai_scored_paragraphs: int = 0

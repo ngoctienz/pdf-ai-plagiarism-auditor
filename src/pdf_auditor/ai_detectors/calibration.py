@@ -100,16 +100,18 @@ def compute_ensemble_metrics(
             strong_single = True
 
     if not weighted_parts:
-        return bino_prob, fd_prob, 0.0, 0, 0, "low"
+        return bino_prob, fd_prob, 0.0, 0, 0, "insufficient"
 
     ensemble = round(sum(p * w for p, w in weighted_parts) / sum(w for _, w in weighted_parts), 1)
     min_votes_high = 2 if active >= 2 else 1
+    # Partial neural coverage is not calibrated; retain its score only as diagnostic evidence.
+    if neural_active < 2:
+        level = "insufficient"
     # Mức "cao" cần ít nhất một lớp neural đồng thuận: heuristic văn phong
     # đơn độc (khi không có GPU/model) không đủ căn cứ gắn cờ đỏ.
-    if (
+    elif (
         ensemble >= config.ai_high_threshold
         and votes >= min_votes_high
-        and neural_active > 0
         and neural_votes >= 1
     ):
         level = "high"

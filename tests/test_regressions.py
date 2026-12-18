@@ -44,6 +44,7 @@ def test_quoted_passage_excluded_from_ai_scoring():
     # Toàn bộ nội dung nằm trong ngoặc kép -> không còn gì để chấm, không gắn cờ đỏ.
     assert quoted_para.ai_level != "high"
     assert quoted_para.cliche_hits == 0
+    assert page.bino_raw_score == page.paragraphs[1].bino_raw_score
 
 
 def test_quoted_passage_scored_when_exclusion_off():
@@ -54,7 +55,7 @@ def test_quoted_passage_scored_when_exclusion_off():
     # và độ tin cậy thấp nên chỉ ở mức trung bình, không gắn cờ đỏ.
     assert page.paragraphs[0].ensemble_ai_prob >= 60
     assert page.paragraphs[0].confidence == "low"
-    assert page.paragraphs[0].ai_level == "medium"
+    assert page.paragraphs[0].ai_level == "insufficient"
 
 
 def test_quoted_passage_excluded_from_semantic_layer():
@@ -85,8 +86,13 @@ def test_high_level_requires_neural_vote():
     cfg = AuditConfig(pdf_path="x.pdf")
     # Chỉ stylometry (không neural) dù điểm rất cao cũng không gắn cờ đỏ.
     _, _, ens, votes, active, level = compute_ensemble_metrics(None, None, 99.0, cfg)
-    assert active == 1 and level == "medium"
-    # Có neural đồng thuận thì mới lên mức cao.
+    assert active == 1 and level == "insufficient"
+    _, _, _, _, no_active, no_active_level = compute_ensemble_metrics(None, None, None, cfg)
+    assert no_active == 0 and no_active_level == "insufficient"
+    # Một lớp neural và stylometry cũng không được giả làm ensemble đầy đủ.
+    _, _, _, _, partial_active, partial_level = compute_ensemble_metrics(0.75, None, 99.0, cfg)
+    assert partial_active == 2 and partial_level == "insufficient"
+    # Có đủ hai lớp neural đồng thuận thì mới lên mức cao.
     *_, level2 = compute_ensemble_metrics(0.75, 2.8, 82.0, cfg)
     assert level2 == "high"
 
@@ -99,6 +105,28 @@ def test_missing_torch_degrades_to_stylometry(monkeypatch):
     assert fd_model == "unavailable"
     assert page.paragraphs[0].stylometry_ai_prob is not None
     assert page.paragraphs[0].ai_level != "high"
+
+
+def test_invalid_reference_directory_fails_instead_of_self_fallback(tmp_path):
+    from pdf_auditor.plagiarism import run_plagiarism_check
+
+    page = _page([NORMAL])
+    missing = tmp_path / "missing"
+    with pytest.raises(ValueError, match="không tồn tại"):
+        run_plagiarism_check([page], str(missing), AuditConfig(pdf_path="x.pdf"))
+
+    empty_refs = tmp_path / "empty_refs"
+    empty_refs.mkdir()
+    with pytest.raises(ValueError, match="Không tìm thấy"):
+        run_plagiarism_check([page], str(empty_refs), AuditConfig(pdf_path="x.pdf"))
+
+
+def test_skipped_ai_is_reported_as_insufficient():
+    page = _page([NORMAL])
+    run_ai_detectors([page], AuditConfig(pdf_path="x.pdf", skip_ai=True))
+    assert page.ai_level == "insufficient"
+    assert page.paragraphs[0].ai_level == "insufficient"
+    assert page.paragraphs[0].confidence_reasons == ["Đã bỏ qua bước kiểm tra AI"]
 
 
 def test_web_check_is_opt_in():

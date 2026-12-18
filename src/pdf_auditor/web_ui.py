@@ -38,13 +38,14 @@ def format_summary_markdown(summary: AuditSummary, semantic_threshold: float) ->
             "- Nguyên nhân thường gặp: file PDF dạng **ảnh scan chưa OCR** hoặc đoạn văn ngắn hơn ngưỡng `min_words`."
         )
 
+    ai_display = f"{summary.overall_ai_pct:.1f}%" if summary.ai_scored_paragraphs else "Chưa đủ bằng chứng"
     lines = [
         f"### ✅ Hoàn tất sàng lọc: `{summary.pdf_filename}` ({summary.elapsed_seconds}s)",
         "",
         "| Chỉ số | Giá trị | Chi tiết |",
         "| --- | --- | --- |",
         f"| **Phạm vi phân tích** | **{summary.valid_pages_count} / {summary.total_pdf_pages} trang** | {summary.total_paragraphs} đoạn ({summary.total_valid_words:,} từ), lọc {summary.skipped_pages_count} trang phụ trợ |",
-        f"| **Điểm AI trung bình** | **{summary.overall_ai_pct:.1f}%** | 🔴 {summary.high_ai_paragraphs} đoạn cao · 🟡 {summary.medium_ai_paragraphs} đoạn TB · ⚠️ {summary.low_confidence_paragraphs} đoạn tin cậy thấp |",
+        f"| **Điểm AI trung bình** | **{ai_display}** | 🔴 {summary.high_ai_paragraphs} đoạn cao · 🟡 {summary.medium_ai_paragraphs} đoạn TB · ⚪ {summary.insufficient_ai_paragraphs} đoạn chưa đủ căn cứ · ⚠️ {summary.low_confidence_paragraphs} đoạn tin cậy thấp |",
         f"| **Copy nguyên văn (4A)** | **{summary.overall_plagiarism_pct:.1f}%** | 🟣 {summary.plagiarized_paragraphs} đoạn (`{summary.plagiarism_engine}`) |",
         f"| **Paraphrase (4B)** | **{summary.overall_paraphrase_pct:.1f}%** | 🔵 {summary.paraphrased_paragraphs} đoạn ≥ {semantic_threshold:.2f} (`{summary.semantic_engine}`) |",
         f"| **Trùng nguồn Web (4C)** | **{summary.overall_web_pct:.1f}%** | 🟠 {summary.web_plagiarized_paragraphs} đoạn (`{summary.web_engine}`) |",

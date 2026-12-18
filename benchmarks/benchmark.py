@@ -58,6 +58,11 @@ def _normalize_row(r: Dict[str, object]) -> Row:
     elif raw_label is not None:
         label = int(raw_label)  # type: ignore[arg-type]
     out: Row = {"text": str(text), "label": label, "domain": r.get("domain", "unknown")}
+    for key in ("split_group", "group_id", "source_id", "document_id", "article_id", "original_id"):
+        value = r.get(key)
+        if value is not None and str(value).strip():
+            out["split_group"] = str(value).strip()
+            break
     if r.get("score") is not None:
         out["score"] = float(r["score"])  # type: ignore[arg-type]
     return out
@@ -390,16 +395,61 @@ def threshold_for_fpr(labels: List[int], scores: List[float], target_fpr: float)
 
 
 def stratified_split(rows: List[Row], scores: List[float], seed: int = 42) -> Tuple[List[int], List[int]]:
+    """Split dữ liệu theo nhãn; giữ các mẫu cùng tài liệu/nguồn ở cùng một tập nếu có group ID."""
+    del scores
     rng = random.Random(seed)
-    calib: List[int] = []
-    test: List[int] = []
-    for label in (0, 1):
-        idx = [i for i, r in enumerate(rows) if r["label"] == label]
-        rng.shuffle(idx)
-        half = len(idx) // 2
-        calib.extend(idx[:half])
-        test.extend(idx[half:])
+    if not any(r.get("split_group") for r in rows):
+        calib: List[int] = []
+        test: List[int] = []
+        for label in (0, 1):
+            idx = [i for i, r in enumerate(rows) if r["label"] == label]
+            rng.shuffle(idx)
+            half = len(idx) // 2
+            calib.extend(idx[:half])
+            test.extend(idx[half:])
+        return calib, test
+
+    groups: Dict[str, List[int]] = {}
+    for i, row in enumerate(rows):
+        group = str(row.get("split_group") or f"__row_{i}")
+        groups.setdefault(group, []).append(i)
+
+    totals = {label: sum(1 for r in rows if r["label"] == label) for label in (0, 1)}
+    target = {label: totals[label] / 2.0 for label in (0, 1)}
+    group_items = list(groups.items())
+    rng.shuffle(group_items)
+    group_items.sort(key=lambda item: len(item[1]), reverse=True)
+    calib, test = [], []
+    calib_counts = {0: 0, 1: 0}
+    test_counts = {0: 0, 1: 0}
+
+    for _, indices in group_items:
+        group_counts = {label: sum(1 for i in indices if rows[i]["label"] == label) for label in (0, 1)}
+        test_cost = sum(
+            (test_counts[label] + group_counts[label] - target[label]) ** 2
+            - (test_counts[label] - target[label]) ** 2
+            for label in (0, 1)
+        )
+        calib_cost = sum(
+            (calib_counts[label] + group_counts[label] - target[label]) ** 2
+            - (calib_counts[label] - target[label]) ** 2
+            for label in (0, 1)
+        )
+        destination, counts = (test, test_counts) if test_cost <= calib_cost else (calib, calib_counts)
+        destination.extend(indices)
+        for label in (0, 1):
+            counts[label] += group_counts[label]
+
     return calib, test
+
+
+def _split_strategy(rows: List[Row]) -> str:
+    grouped = sum(1 for r in rows if r.get("split_group"))
+    if not grouped:
+        return "random_stratified_no_group_metadata"
+    if grouped < len(rows):
+        return "grouped_with_unidentified_rows"
+    return "grouped_by_split_group"
 
 
 def length_slices(rows: List[Row], labels: List[int], scores: List[float]) -> Dict[str, Dict[str, float]]:
@@ -449,6 +499,13 @@ def main() -> int:
         rows, args.scorer, allow_partial_ensemble=args.allow_partial_ensemble
     )
     calib_idx, test_idx = stratified_split(rows, scores)
+    split_strategy = _split_strategy(rows)
+    if split_strategy != "grouped_by_split_group":
+        print(
+            "⚠️ Chia tập chưa thể bảo đảm tách theo tài liệu/nguồn; "
+            "kết quả có thể bị ảnh hưởng bởi rò rỉ giữa mẫu liên quan.",
+            file=sys.stderr,
+        )
     calib_labels = [labels[i] for i in calib_idx]
     calib_scores = [scores[i] for i in calib_idx]
     test_labels = [labels[i] for i in test_idx]
@@ -461,6 +518,7 @@ def main() -> int:
         "n": len(rows),
         "n_human": labels.count(0),
         "n_ai": labels.count(1),
+        "split_strategy": split_strategy,
         "auroc_all": round(auroc(labels, scores), 4),
         "auroc_test": round(auroc(test_labels, test_scores), 4),
         "calibration_test": {k: round(v, 4) for k, v in calibration_metrics(test_labels, test_scores).items()},
@@ -485,7 +543,7 @@ def main() -> int:
     for target in (0.01, 0.05, 0.10):
         thr = threshold_for_fpr(calib_labels, calib_scores, target)
         m = metrics_at(test_labels, test_scores, thr)
-        result["operating_points"][f"fpr<={target:.0%}"] = {  # type: ignore[index]
+        result["operating_points"][f"calibration_fpr_target={target:.0%}"] = {  # type: ignore[index]
             k: round(v, 4) for k, v in m.items()
         }
     for thr in (50.0, 65.0, 75.0):

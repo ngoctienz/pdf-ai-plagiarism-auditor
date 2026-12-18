@@ -51,7 +51,7 @@ def run_mock_neural_ai(
 
 
 def _weighted_avg(vals: List[Tuple[Optional[float], int]], digits: int = 1) -> Optional[float]:
-    valid = [(v, w) for v, w in vals if v is not None]
+    valid = [(v, w) for v, w in vals if v is not None and w > 0]
     if not valid:
         return None
     return round(sum(v * w for v, w in valid) / max(1, sum(w for _, w in valid)), digits)
@@ -64,6 +64,15 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
     """
     if config.skip_ai:
         print("⏭️  Bỏ qua bước kiểm tra AI (--skip-ai).")
+        for page in pages:
+            if not page.is_valid:
+                continue
+            page.ai_level = "insufficient"
+            page.confidence = "low"
+            for para in page.paragraphs:
+                para.ai_level = "insufficient"
+                para.confidence = "low"
+                para.confidence_reasons = ["Đã bỏ qua bước kiểm tra AI"]
         return [], "skipped"
 
     valid_pages = [p for p in pages if p.is_valid and p.paragraphs]
@@ -223,20 +232,23 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
                 para.fastdetect_raw_score,
                 para.stylometry_ai_prob,
                 config,
-                # Luôn shrink theo độ dài hiệu dụng THẬT của chính đoạn văn,
-                # tránh đối xử đoạn 30 từ như đoạn 170 từ (quá tự tin).
-                effective_words=para.effective_word_count,
+                effective_words=min(
+                    para.effective_word_count,
+                    window_words.get(k, para.effective_word_count),
+                ),
             )
-            # Không đủ căn cứ (quá ngắn/nhiều số liệu) -> không gắn cờ đỏ.
-            if para.confidence == "low" and para.ai_level == "high":
-                para.ai_level = "medium"
+            if para.active_models < 3 and (para.bino_ai_prob is None or para.fastdetect_ai_prob is None):
+                para.confidence = "low"
+                para.confidence_reasons.append("Chưa đủ hai lớp neural; kết quả AI chỉ mang tính tham khảo")
+            if para.confidence == "low":
+                para.ai_level = "insufficient"
             para.edit_suggestions = build_edit_suggestions(para)
 
-        p.bino_raw_score = _weighted_avg([(pa.bino_raw_score, pa.word_count) for pa in p.paragraphs], 4)
-        p.fastdetect_raw_score = _weighted_avg([(pa.fastdetect_raw_score, pa.word_count) for pa in p.paragraphs], 4)
-        p.stylometry_ai_prob = _weighted_avg([(pa.stylometry_ai_prob, pa.word_count) for pa in p.paragraphs], 1)
-        p.burstiness_std = _weighted_avg([(pa.burstiness_std, pa.word_count) for pa in p.paragraphs], 2) or 0.0
-        p.ttr_value = _weighted_avg([(pa.ttr_value, pa.word_count) for pa in p.paragraphs], 3) or 0.0
+        p.bino_raw_score = _weighted_avg([(pa.bino_raw_score, pa.effective_word_count) for pa in p.paragraphs], 4)
+        p.fastdetect_raw_score = _weighted_avg([(pa.fastdetect_raw_score, pa.effective_word_count) for pa in p.paragraphs], 4)
+        p.stylometry_ai_prob = _weighted_avg([(pa.stylometry_ai_prob, pa.effective_word_count) for pa in p.paragraphs], 1)
+        p.burstiness_std = _weighted_avg([(pa.burstiness_std, pa.effective_word_count) for pa in p.paragraphs], 2) or 0.0
+        p.ttr_value = _weighted_avg([(pa.ttr_value, pa.effective_word_count) for pa in p.paragraphs], 3) or 0.0
         p.cliche_hits = sum(pa.cliche_hits for pa in p.paragraphs)
 
         (
@@ -258,7 +270,14 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
             "low" if confidences and all(c == "low" for c in confidences)
             else "high" if "high" in confidences else "medium"
         )
-        if p.confidence == "low" and p.ai_level == "high":
-            p.ai_level = "medium"
+        if p.confidence == "low":
+            p.ai_level = "insufficient"
+        if any(
+            pa.effective_word_count > 0
+            and (pa.bino_ai_prob is None or pa.fastdetect_ai_prob is None)
+            for pa in p.paragraphs
+        ):
+            p.ai_level = "insufficient"
+            p.confidence = "low"
 
     return active_models, fd_model_used

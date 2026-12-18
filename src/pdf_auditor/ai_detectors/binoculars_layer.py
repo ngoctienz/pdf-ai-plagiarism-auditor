@@ -150,4 +150,7 @@ def run_binoculars_layer(
             del bino
         cleanup_vram("Lớp 1 [Binoculars]")
 
+    if not succeeded:
+        bino_scores.clear()
+        bino_probs_map.clear()
     return bino_scores, bino_probs_map, succeeded

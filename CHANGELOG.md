@@ -2,6 +2,13 @@
 
 Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+- Gắn trạng thái "chưa đủ bằng chứng" khi thiếu neural coverage hoặc văn bản có độ tin cậy thấp; loại đoạn không có từ hiệu dụng khỏi trọng số AI cấp trang/báo cáo.
+- Không âm thầm chuyển thư mục tham khảo lỗi sang chế độ tự đối chiếu và không tô highlight lên dòng không khớp văn bản.
+- Benchmark giữ các mẫu cùng `split_group` ở cùng tập và gọi rõ FPR mục tiêu hiệu chuẩn, không nhầm với FPR đo trên test.
+
 ## [3.2.0] - 2026-12-14
 
 ### Added
@@ -30,7 +37,7 @@ Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây 
 ### Changed
 - Chuẩn hóa Unicode NFC/ligature/zero-width và che tham chiếu `[1]`, URL/DOI trước mọi lớp chấm điểm.
 - Lớp neural chấm theo cửa sổ ngữ cảnh ~170 từ (ghép đoạn kề cùng trang), khử trùng lặp cửa sổ giống nhau, hiệu chuẩn xác suất theo độ dài; soi cấp câu chặt hơn.
-- Stylometry trộn heuristic với mô hình logistic hiệu chuẩn trên mẫu phân tầng ICCIES-2025 (AUROC kiểm chứng chéo 0,91; held-out 0,907 trên 500 bài tin tức), trọng số tăng theo độ dài.
+- Stylometry trộn heuristic với mô hình logistic hiệu chuẩn trên mẫu ICCIES-2025. Kết quả lưu trong benchmark hiện có AUROC 0,9106 trên tập test giữ lại của 500 bài tin tức; chưa có bằng chứng cross-validation hoặc khả năng chuyển giao sang luận văn.
 - Đạo văn ngữ nghĩa: cửa sổ chồng lấp ~100 từ cho cả đích và tham chiếu, ngưỡng TF-IDF riêng (0,35) kèm n-gram ký tự.
 - Đạo văn nguyên văn bỏ qua khác biệt dấu câu/Unicode; ngưỡng gắn cờ đoạn chặt hơn. Độ khớp web tính theo chuỗi từ liên tiếp, chọn câu đặc trưng để truy vấn.
 
