@@ -87,6 +87,17 @@ def _sort_blocks_reading_order(blocks: List[Dict[str, Any]], page_w: float) -> L
     return blocks
 
 
+def _page_has_text_blocks(page_dict: Dict[str, Any]) -> bool:
+    """Kiểm tra trang có khối văn bản thực hay không (phân biệt trang scan ảnh)."""
+    for blk in page_dict.get("blocks", []):
+        if blk.get("type", 1) != 0:
+            continue
+        for ln in blk.get("lines", []):
+            if "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip():
+                return True
+    return False
+
+
 def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
     """
     Trích xuất từng trang và đoạn văn hợp lệ từ file PDF.
@@ -95,6 +106,10 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
       - Header/footer, số trang, chú thích hình/bảng.
       - Trang bìa, mục lục, trang bảng số liệu / ít chữ.
       - Mục Tài liệu tham khảo / Phụ lục ở cuối bài (nếu `config.exclude_references=True`).
+
+    Khi `config.enable_ocr=True`, trang không có lớp văn bản (ảnh scan) sẽ được OCR
+    bằng Tesseract qua PyMuPDF (`vie+eng`) trước khi trích xuất; nếu thiếu Tesseract
+    sẽ cảnh báo một lần và bỏ qua trang như bình thường.
     """
     if not os.path.isfile(pdf_path):
         raise FileNotFoundError(f"Không tìm thấy file PDF đầu vào: {pdf_path}")
@@ -102,6 +117,7 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
     doc = fitz.open(pdf_path)
     results: List[PageResult] = []
     in_references_section = False
+    ocr_available: Any = None  # None = chưa thử, True/False = đã thử
 
     try:
         total_pages = len(doc)
@@ -110,6 +126,17 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
             page = doc[idx]
             page_w, page_h = float(page.rect.width), float(page.rect.height)
             page_dict = page.get_text("dict", sort=True)
+            if config.enable_ocr and not _page_has_text_blocks(page_dict) and ocr_available is not False:
+                try:
+                    ocr_tp = page.get_textpage_ocr(language="vie+eng", dpi=200, full=True)
+                    page_dict = page.get_text("dict", sort=True, textpage=ocr_tp)
+                    ocr_available = True
+                except Exception as exc:
+                    ocr_available = False
+                    print(
+                        f"⚠️  Không thể OCR trang PDF scan ({type(exc).__name__}: {exc}). "
+                        "Cần cài Tesseract kèm gói ngôn ngữ `vie` và `eng` để bật --ocr."
+                    )
 
             raw_page_lines: List[str] = []
             candidate_blocks: List[Dict[str, Any]] = []

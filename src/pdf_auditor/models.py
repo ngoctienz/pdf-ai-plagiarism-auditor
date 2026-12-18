@@ -21,6 +21,8 @@ class AuditConfig:
     exclude_quotes: bool = True
     exclude_references: bool = True
     enable_sentence_drilldown: bool = True
+    # OCR trang PDF dạng ảnh scan (cần cài Tesseract + gói ngôn ngữ `vie`/`eng`)
+    enable_ocr: bool = False
 
     # Tầng 4C — Quét nguồn Internet (mặc định TẮT vì câu trích từ tài liệu
     # sẽ được gửi tới DuckDuckGo/Wikipedia; chỉ bật khi người dùng đồng ý)

@@ -202,7 +202,9 @@ def run_semantic_bge_layer(
                 candidates.append((float(row[j]), rc["label"], rc["text"][:180]))
 
         para.semantic_max_pct = round(max(0.0, min(100.0, max_sim * 100.0)), 1)
-        if candidates and not para.is_plagiarized:
+        # Ghi nhận tín hiệu Paraphrase cả khi đoạn đã bị gắn cờ nguyên văn (4A):
+        # một đoạn có thể vừa copy nguyên văn một phần vừa diễn đạt lại nguồn khác.
+        if candidates:
             candidates.sort(key=lambda x: x[0], reverse=True)
             seen = set()
             for sim, lbl, ex in candidates:

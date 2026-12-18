@@ -13,7 +13,7 @@ from ..models import AuditConfig, PageResult, ParagraphResult, SentenceScore
 from ..runtime import cleanup_vram, ensure_safe_hf_cache, resolve_device
 from ..text_utils import analysis_text, count_words, text_confidence
 from .binoculars_layer import run_binoculars_layer
-from .calibration import compute_ensemble_metrics
+from .calibration import compute_ensemble_from_probs, compute_ensemble_metrics
 from .fastdetect_layer import run_fast_detect_and_sentence_layer
 from .stylometry_layer import build_edit_suggestions, compute_stylometry_vn, get_vietnamese_tokenizer
 
@@ -55,6 +55,14 @@ def _weighted_avg(vals: List[Tuple[Optional[float], int]], digits: int = 1) -> O
     if not valid:
         return None
     return round(sum(v * w for v, w in valid) / max(1, sum(w for _, w in valid)), digits)
+
+
+def _weighted_prob(vals: List[Tuple[Optional[float], float]], digits: int = 1) -> Optional[float]:
+    """Trung bình có trọng số của các xác suất đã hiệu chuẩn; bỏ qua giá trị None."""
+    valid = [(v, w) for v, w in vals if v is not None and w > 0]
+    if not valid:
+        return None
+    return round(sum(v * w for v, w in valid) / sum(w for _, w in valid), digits)
 
 
 def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List[str], str]:
@@ -246,11 +254,23 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
 
         p.bino_raw_score = _weighted_avg([(pa.bino_raw_score, pa.effective_word_count) for pa in p.paragraphs], 4)
         p.fastdetect_raw_score = _weighted_avg([(pa.fastdetect_raw_score, pa.effective_word_count) for pa in p.paragraphs], 4)
-        p.stylometry_ai_prob = _weighted_avg([(pa.stylometry_ai_prob, pa.effective_word_count) for pa in p.paragraphs], 1)
         p.burstiness_std = _weighted_avg([(pa.burstiness_std, pa.effective_word_count) for pa in p.paragraphs], 2) or 0.0
         p.ttr_value = _weighted_avg([(pa.ttr_value, pa.effective_word_count) for pa in p.paragraphs], 3) or 0.0
         p.cliche_hits = sum(pa.cliche_hits for pa in p.paragraphs)
 
+        # Tổng hợp cấp trang = trung bình có trọng số XÁC SUẤT ĐÃ HIỆU CHUẨN của từng đoạn
+        # (đoạn độ tin cậy thấp giảm nửa trọng số như KPI tổng). Không chuyển ngược điểm thô
+        # trung bình rồi hiệu chuẩn lại theo tổng số từ trang — làm vậy sẽ khử mất shrinkage
+        # của các đoạn ngắn và thổi phồng điểm AI cấp trang.
+        para_weights = [
+            (pa, pa.effective_word_count * (0.5 if pa.confidence == "low" else 1.0))
+            for pa in p.paragraphs
+            if pa.effective_word_count > 0
+        ]
+        page_bino_prob = _weighted_prob([(pa.bino_ai_prob, w) for pa, w in para_weights], 1)
+        page_fd_prob = _weighted_prob([(pa.fastdetect_ai_prob, w) for pa, w in para_weights], 1)
+        page_stylo_prob = _weighted_prob([(pa.stylometry_ai_prob, w) for pa, w in para_weights], 1)
+        p.stylometry_ai_prob = page_stylo_prob
         (
             p.bino_ai_prob,
             p.fastdetect_ai_prob,
@@ -258,13 +278,7 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
             p.model_votes,
             p.active_models,
             p.ai_level,
-        ) = compute_ensemble_metrics(
-            p.bino_raw_score,
-            p.fastdetect_raw_score,
-            p.stylometry_ai_prob,
-            config,
-            effective_words=sum(pa.effective_word_count for pa in p.paragraphs),
-        )
+        ) = compute_ensemble_from_probs(page_bino_prob, page_fd_prob, page_stylo_prob, config)
         confidences = [pa.confidence for pa in p.paragraphs]
         p.confidence = (
             "low" if confidences and all(c == "low" for c in confidences)

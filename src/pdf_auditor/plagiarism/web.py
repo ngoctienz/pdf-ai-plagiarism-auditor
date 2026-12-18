@@ -67,10 +67,66 @@ def query_wikipedia_vn(query_text: str) -> List[Dict[str, str]]:
         return []
 
 
+def _sentence_query_score(sentence: str) -> float:
+    """Ưu tiên câu đặc trưng (từ dài, số liệu, danh từ riêng) để ít trùng ngẫu nhiên."""
+    words = sentence.split()
+    wc = len(words)
+    avg_len = sum(len(w) for w in words) / max(1, wc)
+    specifics = sum(1 for w in words if any(c.isdigit() for c in w))
+    proper = sum(1 for w in words[1:] if w[:1].isupper())
+    return 100 - abs(wc - 20) + avg_len * 4 + specifics * 6 + proper * 4
+
+
+def select_web_query_candidates(
+    valid_pages: List[PageResult],
+    max_queries: int,
+    exclude_quotes: bool = True,
+    per_page: int = 3,
+) -> List[Tuple[ParagraphResult, str]]:
+    """Chọn tối đa `max_queries` câu đặc trưng, trải đều theo trang (tối đa `per_page` câu/trang).
+
+    Trước đây mỗi trang chỉ lấy 1 câu tốt nhất nên đoạn sao chép nhiều câu rất dễ lọt
+    nếu câu được chọn không có trên chỉ mục tìm kiếm. Lấy nhiều câu/trang rồi xoay vòng
+    giữa các trang giúp tăng recall mà không vượt quá số truy vấn tối đa.
+    """
+    per_page_lists: List[List[Tuple[ParagraphResult, str]]] = []
+    for p in valid_pages:
+        scored: List[Tuple[float, ParagraphResult, str]] = []
+        seen_page = set()
+        for para in p.paragraphs:
+            if para.is_plagiarized:
+                continue
+            scan_txt = mask_quoted_segments_same_len(para.text)[0] if exclude_quotes else para.text
+            for s in SENTENCE_SPLIT_RE.split(scan_txt):
+                s_clean = normalize_whitespace(s)
+                wc = count_words(s_clean)
+                if not (13 <= wc <= 34 and alpha_ratio(s_clean) >= 0.65):
+                    continue
+                key = s_clean.lower()
+                if key in seen_page:
+                    continue
+                seen_page.add(key)
+                scored.append((_sentence_query_score(s_clean), para, s_clean))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        page_sel = [(para, s_clean) for _, para, s_clean in scored[: max(1, per_page)]]
+        if page_sel:
+            per_page_lists.append(page_sel)
+
+    max_q = max(1, int(max_queries))
+    candidates: List[Tuple[ParagraphResult, str]] = []
+    depth = 0
+    while len(candidates) < max_q and any(depth < len(lst) for lst in per_page_lists):
+        for lst in per_page_lists:
+            if depth < len(lst) and len(candidates) < max_q:
+                candidates.append(lst[depth])
+        depth += 1
+    return candidates
+
+
 def run_web_plagiarism_layer(valid_pages: List[PageResult], config: AuditConfig) -> str:
     """
     Quét nguồn Internet miễn phí (DuckDuckGo `ddgs` + Wikipedia VN API):
-      - Tự động lấy mẫu đều các câu đặc trưng trải khắp báo cáo (bỏ qua trích dẫn ngoặc kép).
+      - Tự động lấy mẫu đều các câu đặc trưng trải khắp báo cáo (tối đa 3 câu/trang, bỏ qua trích dẫn ngoặc kép).
       - Chỉ gắn cờ khi độ khớp chuỗi >= `config.web_min_similarity`, hoặc trùng liên tiếp >= 60 ký tự kèm khớp >= 45%.
     """
     if not config.enable_web_check:
@@ -93,36 +149,11 @@ def run_web_plagiarism_layer(valid_pages: List[PageResult], config: AuditConfig)
         except ImportError:
             engine_label = "Wikipedia VN API (chưa cài ddgs)"
 
-    candidates: List[Tuple[ParagraphResult, str]] = []
-    for p in valid_pages:
-        best_sent_for_page: Optional[Tuple[int, ParagraphResult, str]] = None
-        for para in p.paragraphs:
-            if para.is_plagiarized:
-                continue
-            scan_txt = mask_quoted_segments_same_len(para.text)[0] if config.exclude_quotes else para.text
-            for s in SENTENCE_SPLIT_RE.split(scan_txt):
-                s_clean = normalize_whitespace(s)
-                wc = count_words(s_clean)
-                if 13 <= wc <= 34 and alpha_ratio(s_clean) >= 0.65:
-                    # Ưu tiên câu đặc trưng: từ dài, số liệu, danh từ riêng
-                    # -> ít trùng ngẫu nhiên, dễ tìm đúng nguồn.
-                    words = s_clean.split()
-                    avg_len = sum(len(w) for w in words) / max(1, len(words))
-                    specifics = sum(1 for w in words if any(c.isdigit() for c in w))
-                    proper = sum(1 for w in words[1:] if w[:1].isupper())
-                    score = 100 - abs(wc - 20) + avg_len * 4 + specifics * 6 + proper * 4
-                    if best_sent_for_page is None or score > best_sent_for_page[0]:
-                        best_sent_for_page = (score, para, s_clean)
-        if best_sent_for_page is not None:
-            candidates.append((best_sent_for_page[1], best_sent_for_page[2]))
-
+    candidates = select_web_query_candidates(
+        valid_pages, config.web_max_queries, exclude_quotes=config.exclude_quotes
+    )
     if not candidates:
         return "skipped"
-
-    max_q = max(1, config.web_max_queries)
-    if len(candidates) > max_q:
-        step = len(candidates) / max_q
-        candidates = [candidates[int(i * step)] for i in range(max_q)]
 
     print(f"\n🌐 Đang quét Tầng 4C [Nguồn Internet — {engine_label}] trên {len(candidates)} câu đại diện...")
     ddg_blocked = False

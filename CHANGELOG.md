@@ -4,13 +4,21 @@ Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây 
 
 ## [Unreleased]
 
+### Added
+- OCR tùy chọn (`--ocr`, `AuditConfig.enable_ocr`, `extractor.py`, notebook Colab): dùng Tesseract `vie+eng` qua PyMuPDF cho trang PDF dạng ảnh scan không có lớp văn bản; thiếu Tesseract sẽ cảnh báo một lần và bỏ qua trang thay vì lỗi.
+
 ### Changed
 - Đồng bộ thuật ngữ toàn dự án: **Lớp 1–3** cho phát hiện AI, **Tầng 4A–4C** cho đạo văn; thống nhất mô tả CLI (`--ref-dir` hỗ trợ `.pdf`/`.docx`/`.txt`), `requirements.txt` khớp extras `[full]`, notebook Colab còn 3 ô và tài liệu README/CONTRIBUTING không còn tham chiếu giao diện Web.
+- Tầng 4C (web) chọn tối đa 3 câu đặc trưng/trang và xoay vòng giữa các trang (thay vì 1 câu/trang) trong giới hạn `--web-max-queries`, tăng recall mà không tăng số truy vấn.
+- Tầng 4B vẫn ghi nhận tín hiệu Paraphrase trên đoạn đã bị gắn cờ nguyên văn (4A) thay vì bỏ qua toàn bộ đoạn.
 
 ### Removed
 - Gỡ bỏ giao diện Web kéo-thả Gradio (`src/pdf_auditor/web_ui.py`, lệnh `pdf-auditor-ui`, extras `[ui]` và phụ thuộc `gradio` trong `[colab]`/`requirements.txt`, ô Bước 2A trong notebook Colab) — dự án chỉ còn CLI (`pdf-auditor`) và Python API (`run_pipeline`).
 
 ### Fixed
+- Sửa hiệu chuẩn cấp trang: điểm Ensemble/neural cấp trang nay là trung bình có trọng số **xác suất đã hiệu chuẩn** của từng đoạn (đoạn tin cậy thấp giảm nửa trọng số), không hiệu chuẩn lại điểm thô trung bình theo tổng số từ trang — tránh khử mất shrinkage của đoạn ngắn và thổi phồng điểm AI cấp trang.
+- Đoạn có 0 từ hiệu dụng (toàn bộ nội dung bị che trích dẫn) được kéo về trung tính 50% thay vì giữ nguyên xác suất neural.
+- Stylometry không còn tự đẩy mức "trung bình" khi cả hai lớp neural đều thấp; chỉ lớp neural báo động mạnh mới kích hoạt mức trung bình ngoài ngưỡng Ensemble.
 - Gắn trạng thái "chưa đủ bằng chứng" khi thiếu neural coverage hoặc văn bản có độ tin cậy thấp; loại đoạn không có từ hiệu dụng khỏi trọng số AI cấp trang/báo cáo.
 - Không âm thầm chuyển đường dẫn tham khảo sai sang chế độ tự đối chiếu; thư mục có tồn tại nhưng trống được cảnh báo và chạy nội bộ. Không tô highlight lên dòng không khớp văn bản.
 - Rút notebook Colab còn ba ô (hướng dẫn, Bước 1 và Bước 2), gỡ ô benchmark khỏi luồng người dùng.

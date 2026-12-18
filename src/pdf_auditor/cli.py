@@ -34,6 +34,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
     p.add_argument("--no-exclude-quotes", action="store_true", help="Không loại trừ trích dẫn trong ngoặc kép.")
     p.add_argument("--no-exclude-references", action="store_true", help="Không loại trừ mục Tài liệu tham khảo / Phụ lục.")
     p.add_argument("--no-sentence-drilldown", action="store_true", help="Tắt soi chi tiết cấp câu cho đoạn nghi AI.")
+    p.add_argument(
+        "--ocr",
+        action="store_true",
+        help="Bật OCR (Tesseract, ngôn ngữ vie+eng) cho trang PDF dạng ảnh scan không có lớp văn bản.",
+    )
     p.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="Thiết bị chạy mô hình.")
     p.add_argument("--skip-ai", action="store_true", help="Bỏ qua bước kiểm tra AI (chỉ chạy đạo văn).")
     p.add_argument("--skip-plagiarism", action="store_true", help="Bỏ qua bước kiểm tra đạo văn (chỉ chạy AI).")
@@ -61,6 +66,7 @@ def _build_config(a: argparse.Namespace) -> AuditConfig:
         exclude_quotes=not a.no_exclude_quotes,
         exclude_references=not a.no_exclude_references,
         enable_sentence_drilldown=not a.no_sentence_drilldown,
+        enable_ocr=a.ocr,
         device=a.device,
         skip_ai=a.skip_ai,
         skip_plagiarism=a.skip_plagiarism,

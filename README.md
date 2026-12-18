@@ -24,6 +24,7 @@ Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đ�
 3. **Loại trừ trích dẫn & phần phụ trợ** (áp dụng nhất quán cho cả lớp AI, ngữ nghĩa, nguyên văn và web)
    - Tự động che trích dẫn hợp lệ trong ngoặc kép (`“...”`, `"..."`, `«...»`) mà không lệch offset ký tự.
    - Tự động bỏ qua trang bìa, mục lục, chú thích hình/bảng, bảng số liệu và mục Tài liệu tham khảo / Phụ lục.
+   - **OCR tùy chọn (`--ocr`)** cho PDF dạng ảnh scan qua Tesseract (`vie+eng`); nếu chưa cài Tesseract sẽ cảnh báo và bỏ qua trang như bình thường.
 4. **Đầu ra trực quan 4 định dạng**
    - `*_annotated.pdf`: File PDF gốc được tô sáng trực tiếp theo **5 mã màu** (không tô chồng kép) kèm chú thích chi tiết.
    - `*_report.html`: Dashboard tương tác tự chứa (biểu đồ rủi ro theo trang, bảng ưu tiên biên tập, bộ lọc đa tầng, gạch chân câu nghi AI, tô đậm từ nối sáo rỗng và gợi ý sửa).
@@ -99,6 +100,9 @@ pdf-auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra --web-check
 # Hoặc gọi qua module Python
 python -m pdf_auditor --pdf path/to/report.pdf --ref-dir ./tai_lieu_mau --out-dir ./ket_qua_kiem_tra
 
+# (Tùy chọn) OCR trang PDF scan — cần cài Tesseract kèm gói ngôn ngữ vie + eng
+pdf-auditor --pdf path/to/scan.pdf --out-dir ./ket_qua_kiem_tra --ocr
+
 # Chạy thử nhanh không cần GPU / không tải model (chế độ giả lập để kiểm thử luồng)
 pdf-auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra --mock-ai --no-web-check
 ```
@@ -135,6 +139,7 @@ print(result["html_report"])
 | `--no-exclude-quotes` | `False` | Không loại trừ trích dẫn trong ngoặc kép |
 | `--no-exclude-references` | `False` | Không loại trừ mục Tài liệu tham khảo / Phụ lục |
 | `--no-sentence-drilldown` | `False` | Tắt soi chi tiết cấp câu cho đoạn nghi AI |
+| `--ocr` | `False` | Bật OCR (Tesseract `vie+eng`) cho trang PDF dạng ảnh scan |
 | `--device` | `auto` | Thiết bị chạy mô hình (`auto`, `cuda`, `cpu`) |
 | `--skip-ai` / `--skip-plagiarism` | `False` | Bỏ qua riêng nhánh AI hoặc nhánh Đạo văn |
 | `--mock-ai` | `False` | Chạy chế độ giả lập nhẹ (không cần GPU/tải model) |
@@ -157,7 +162,7 @@ pdf-ai-plagiarism-auditor/
 │   ├── models.py                              # Toàn bộ Dataclasses (AuditConfig, PageResult, ...)
 │   ├── runtime.py                             # Quản lý GPU/VRAM & bảo vệ HF cache cục bộ
 │   ├── text_utils.py                          # Chuẩn hóa văn bản, che trích dẫn, lọc nhiễu
-│   ├── extractor.py                           # Module 1: Trích xuất PDF thông minh (PyMuPDF)
+│   ├── extractor.py                           # Module 1: Trích xuất PDF thông minh (PyMuPDF, OCR tùy chọn)
 │   ├── ai_detectors/                          # Module 2: Phát hiện AI 3 lớp
 │   │   ├── calibration.py                     # Hiệu chuẩn xác suất & biểu quyết Ensemble
 │   │   ├── binoculars_layer.py                # Lớp 1: Binoculars (Qwen2.5-1.5B fp16)
