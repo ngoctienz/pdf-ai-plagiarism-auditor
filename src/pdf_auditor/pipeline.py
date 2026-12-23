@@ -13,6 +13,7 @@ from .extractor import extract_pdf
 from .models import AuditConfig
 from .plagiarism import run_plagiarism_check
 from .reporting import build_audit_summary, generate_csv_report, generate_html_report, generate_json_report
+from .runtime import configure_runtime_env
 
 
 def run_pipeline(
@@ -35,6 +36,7 @@ def run_pipeline(
                 pass
 
     t0 = time.time()
+    configure_runtime_env()
     pdf_path = Path(config.pdf_path)
     out_dir = Path(config.out_dir) if config.out_dir else pdf_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
