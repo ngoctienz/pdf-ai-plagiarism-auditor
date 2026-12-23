@@ -120,6 +120,12 @@ class AuditConfig:
     semantic_threshold: float = 0.85
     tfidf_semantic_threshold: float = 0.35  # thang TF-IDF khác BGE-M3
 
+    # Ngưỡng riêng cho chế độ NỘI BỘ (self): chỉ coi là đạo văn khi copy một khối văn xuôi
+    # thực chất đủ dài, đã loại boilerplate thể chế/tiêu đề bảng/danh sách cấu trúc.
+    # Tránh báo cáo giả việc lặp lại tên trường, học phần, tiêu đề Use Case, định nghĩa chuẩn.
+    self_plagiarism_min_span_chars: int = 120
+    self_plagiarism_para_pct_threshold: float = 30.0
+
     # Tối ưu hiệu năng & VRAM
     batch_size: int = 8
     max_para_chars: int = 2400
@@ -151,6 +157,7 @@ class AuditConfig:
             "fastdetect_strong_prob", "stylometry_vote_prob",
             "stylometry_strong_prob", "ai_high_threshold",
             "ai_medium_threshold", "plagiarism_para_pct_threshold",
+            "self_plagiarism_para_pct_threshold",
         ):
             if not 0.0 <= getattr(self, name) <= 100.0:
                 raise ValueError(f"{name} phải nằm trong [0, 100].")
@@ -162,6 +169,8 @@ class AuditConfig:
             raise ValueError("fastdetect_window_tokens/max_tokens phải > 0.")
         if self.max_para_chars <= 0 or self.plagiarism_min_span_chars <= 0:
             raise ValueError("max_para_chars và plagiarism_min_span_chars phải > 0.")
+        if self.self_plagiarism_min_span_chars <= 0:
+            raise ValueError("self_plagiarism_min_span_chars phải > 0.")
         if self.shrinkage_k <= 0:
             raise ValueError("shrinkage_k phải > 0.")
         if self.fastdetect_window_agg not in ("mean", "p75", "max"):

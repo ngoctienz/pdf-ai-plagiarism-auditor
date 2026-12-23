@@ -21,9 +21,10 @@ Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đ�
    - **Tầng 4A — Copy nguyên văn:** `copydetect` (`filter=False` giữ nguyên dấu tiếng Việt, tự dự phòng thuật toán Winnowing).
    - **Tầng 4B — Paraphrase / Ngữ nghĩa:** `BAAI/bge-m3` (Cosine similarity $\ge 0.85$, tự dự phòng TF-IDF).
    - **Tầng 4C — Quét nguồn Internet miễn phí:** `ddgs` (DuckDuckGo) + API Wikipedia tiếng Việt, gắn thẳng URL nguồn trùng.
+   - **Chế độ nội bộ (self, khi không có `--ref-dir`) chống báo giả:** chỉ coi là đạo văn khi copy một khối văn xuôi thực chất đủ dài (`self_plagiarism_min_span_chars=120`, `self_plagiarism_para_pct_threshold=30`); tự bỏ qua boilerplate thể chế (tên trường/khoa/bộ môn, tên học phần/đề tài), tiêu đề bảng Use Case, danh sách chức năng BFD/DFD, bảng đặc tả CSDL và định nghĩa chuẩn lặp lại. Tầng 4B self chỉ hiển thị độ tương đồng khi có cặp thực sự vượt ngưỡng. Chế độ external (có tài liệu tham khảo) giữ nguyên ngưỡng gốc.
 3. **Loại trừ trích dẫn & phần phụ trợ** (áp dụng nhất quán cho cả lớp AI, ngữ nghĩa, nguyên văn và web)
    - Tự động che trích dẫn hợp lệ trong ngoặc kép (`“...”`, `"..."`, `«...»`) mà không lệch offset ký tự.
-   - Tự động bỏ qua trang bìa, mục lục, chú thích hình/bảng, bảng số liệu và mục Tài liệu tham khảo / Phụ lục.
+   - Tự động bỏ qua trang bìa, trang front-matter (lời cảm ơn, cam đoan, nhận xét của GVHD, mục lục, danh mục), chú thích hình/bảng, bảng số liệu và mục Tài liệu tham khảo / Phụ lục.
    - **OCR tùy chọn (`--ocr`)** cho PDF dạng ảnh scan qua Tesseract (`vie+eng`); nếu chưa cài Tesseract sẽ cảnh báo và bỏ qua trang như bình thường.
 4. **Đầu ra trực quan 4 định dạng**
    - `*_annotated.pdf`: File PDF gốc được tô sáng trực tiếp theo **5 mã màu** (không tô chồng kép) kèm chú thích chi tiết.

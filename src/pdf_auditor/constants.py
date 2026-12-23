@@ -71,6 +71,32 @@ COVER_KEYWORDS_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Boilerplate thể chế & tiêu đề báo cáo: tên trường/khoa/bộ môn, tên học phần/đề tài,
+# lời cảm ơn... lặp lại tự nhiên giữa các trang nên KHÔNG phải đạo văn khi đối chiếu nội bộ.
+INSTITUTION_BOILERPLATE_RE = re.compile(
+    r"(trường\s+đại\s+học|học\s+viện|phân\s+hiệu|bộ\s+môn|khoa\s+kỹ\s+thuật|"
+    r"giảng\s+viên\s+hướng\s+dẫn|sinh\s+viên\s+thực\s+hiện|người\s+hướng\s+dẫn|"
+    r"bài\s+tập\s+lớn|học\s+phần|đồ\s+án|khóa\s+luận|luận\s+văn|"
+    r"phân\s+tích\s+và\s+thiết\s+kế\s+yêu\s+cầu|lời\s+cảm\s+ơn|lời\s+cam\s+đoan)",
+    re.IGNORECASE,
+)
+
+# Nhãn/tiêu đề bảng đặc tả Use Case & bảng biểu: cấu trúc bảng lặp lại, không phải nội dung đạo văn.
+TABLE_HEADER_RE = re.compile(
+    r"(thuộc\s+tính\s+use\s+case|nội\s+dung\s+đặc\s+tả|tên\s+use\s+case|mã\s+use\s+case|"
+    r"tác\s+nhân\s+chính|tác\s+nhân\s+phụ|điều\s+kiện\s+tiên\s+quyết|tiền\s+điều\s+kiện|"
+    r"hậu\s+điều\s+kiện|luồng\s+sự\s+kiện|kịch\s+bản\s+chính|use\s+case\s+tổng\s+quát)",
+    re.IGNORECASE,
+)
+
+# Tiêu đề trang front-matter đầu báo cáo (lời cảm ơn, cam đoan, nhận xét GVHD, mục lục, danh mục).
+FRONT_MATTER_HEADING_RE = re.compile(
+    r"^\s*(?:[ivx\d.\s]{0,6})?"
+    r"(lời\s+cảm\s+ơn|lời\s+cam\s+đoan|lời\s+cảm\s+tạ|nhận\s+xét\s+của\s+giảng\s+viên|"
+    r"mục\s+lục|danh\s+mục\s+(?:hình|bảng|sơ\s+đồ|biểu\s+đồ|từ\s+viết\s+tắt|ký\s+hiệu|tài\s+liệu))\b",
+    re.IGNORECASE,
+)
+
 SENTENCE_SPLIT_RE = re.compile(
     r"(?<=[.!?…])\s+(?=[A-ZĐÁÀẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬÉÈẺẼẸÊẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÚÙỦŨỤƯỨỪỬỮỰÝỲỶỸỴ0-9\"“])"
 )

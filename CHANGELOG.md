@@ -35,6 +35,11 @@ Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây 
 - Không âm thầm chuyển đường dẫn tham khảo sai sang chế độ tự đối chiếu; thư mục có tồn tại nhưng trống được cảnh báo và chạy nội bộ. Không tô highlight lên dòng không khớp văn bản.
 - Rút notebook Colab còn ba ô (hướng dẫn, Bước 1 và Bước 2), gỡ ô benchmark khỏi luồng người dùng.
 - Benchmark giữ các mẫu cùng `split_group` ở cùng tập và gọi rõ FPR mục tiêu hiệu chuẩn, không nhầm với FPR đo trên test.
+- **Sửa dương tính giả đạo văn ở chế độ NỘI BỘ (self)** — nguyên nhân khiến báo cáo BTL bị "chấm sai":
+  - Loại trang front-matter đầu bài (lời cảm ơn, cam đoan, cảm tạ, nhận xét của GVHD, mục lục, danh mục) khỏi trích xuất (`is_front_matter_start`), nên lời cảm ơn không còn bị báo là đạo văn.
+  - Tầng 4A self bỏ qua mảnh khớp ngắn (`self_plagiarism_min_span_chars=120`) và boilerplate/cấu trúc (`is_boilerplate_or_structural`): tên trường/khoa/bộ môn, tên học phần/đề tài, tiêu đề bảng Use Case, danh sách chức năng BFD/DFD đánh số, bảng đặc tả CSDL. Ngưỡng gắn cờ riêng cho self (`self_plagiarism_para_pct_threshold=30` AND span đủ dài); chế độ external giữ nguyên ngưỡng cũ.
+  - Tầng 4B self không gắn cờ paraphrase cho đoạn cấu trúc bảng/danh sách/boilerplate (`is_structural_paragraph`) và chỉ hiển thị `semantic_max_pct` khi có cặp thực sự vượt ngưỡng — hết cảnh bày con số tương đồng 70–85% gây hiểu nhầm dù không có phát hiện.
+  - Thêm `tests/test_self_mode_false_positives.py` (9 test) tái hiện các ca báo giả và bảo đảm copy văn xuôi thực chất đủ dài vẫn bị phát hiện ở cả self lẫn external.
 
 ## [3.2.0] - 2026-12-14
 

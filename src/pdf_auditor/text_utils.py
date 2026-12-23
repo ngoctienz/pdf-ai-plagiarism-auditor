@@ -10,10 +10,13 @@ from .constants import (
     CAPTION_RE,
     COVER_KEYWORDS_RE,
     DOT_LEADER_RE,
+    FRONT_MATTER_HEADING_RE,
+    INSTITUTION_BOILERPLATE_RE,
     PAGE_NUMBER_ONLY_RE,
     QUOTED_SPAN_RE,
     REFERENCES_HEADING_RE,
     SENTENCE_SPLIT_RE,
+    TABLE_HEADER_RE,
     TOC_HEADING_RE,
 )
 
@@ -150,6 +153,84 @@ def is_references_or_appendix_start(raw_lines: List[str], page_num: int, total_p
     for ln in non_empty[:4]:
         if count_words(ln) <= 9 and REFERENCES_HEADING_RE.match(ln):
             return True
+    return False
+
+
+def is_front_matter_start(raw_lines: List[str], page_num: int, total_pages: int) -> bool:
+    """Nhận diện trang front-matter đầu báo cáo: lời cảm ơn, cam đoan, nhận xét GVHD, mục lục, danh mục.
+
+    Đây là các trang boilerplate/hành chính, không phải nội dung học thuật nên không chấm
+    AI cũng không đối chiếu đạo văn (tránh báo cáo giả lời cảm ơn thành đạo văn).
+    Chỉ xét phần đầu tài liệu để không nhầm tiêu đề chương ở thân bài.
+    """
+    if page_num > max(4, min(12, int(total_pages * 0.2))):
+        return False
+    non_empty = [ln.strip() for ln in raw_lines if ln.strip()]
+    for ln in non_empty[:6]:
+        if count_words(ln) <= 10 and FRONT_MATTER_HEADING_RE.match(ln):
+            return True
+    return False
+
+
+_NUMBERED_ITEM_RE = re.compile(r"\b\d+\.\d+(?:\.\d+)*\b")
+_BULLET_MARKER_RE = re.compile(r"(?:^|\s)[-+•●▪◦*]\s+")
+# Kiểu dữ liệu SQL trong bảng đặc tả CSDL: "CHAR(10)", "NVARCHAR(100)", "DECIMAL(3,1)"...
+_SQL_TYPE_RE = re.compile(
+    r"\b(?:VARCHAR|NVARCHAR|CHAR|DECIMAL|NUMERIC|INT|BIGINT|DATETIME|BIT|FLOAT|TEXT)\s*\(",
+    re.IGNORECASE,
+)
+
+
+def is_boilerplate_or_structural(text: str) -> bool:
+    """Phân loại một ĐOẠN KHỚP (span) là boilerplate thể chế / tiêu đề bảng / danh sách cấu trúc.
+
+    Dùng cho Tầng 4A ở chế độ NỘI BỘ (self): những mảnh này lặp lại tự nhiên giữa các trang
+    (tên trường, tên học phần, tiêu đề bảng Use Case, danh sách chức năng BFD/DFD...) nên
+    không được tính là đạo văn. Chỉ áp dụng cho span khớp, không dùng để loại cả đoạn văn xuôi.
+    """
+    t = normalize_whitespace(text)
+    if not t:
+        return True
+    low = t.lower()
+    if TABLE_HEADER_RE.search(low) or INSTITUTION_BOILERPLATE_RE.search(low):
+        return True
+    # Bảng đặc tả CSDL (nhiều kiểu dữ liệu SQL).
+    if len(_SQL_TYPE_RE.findall(t)) >= 2:
+        return True
+    # Danh sách chức năng đánh số dày đặc (BFD/DFD): từ 2 mục x.y trở lên.
+    if len(_NUMBERED_ITEM_RE.findall(low)) >= 2:
+        return True
+    # Danh sách bullet dày đặc so với độ dài.
+    bullets = len(_BULLET_MARKER_RE.findall(t))
+    if bullets >= 2 and bullets / max(1, count_words(t)) > 0.06:
+        return True
+    return False
+
+
+def is_structural_paragraph(text: str) -> bool:
+    """Phân loại cả ĐOẠN VĂN có chủ yếu là cấu trúc bảng/danh sách/boilerplate hay không.
+
+    Bản chất chặt hơn `is_boilerplate_or_structural` (chỉ dùng cho span): tránh loại nhầm
+    một đoạn văn xuôi thực chất chỉ vì nó nhắc tới tên trường/học phần một lần. Dùng cho
+    Tầng 4B chế độ NỘI BỘ để không gắn cờ paraphrase cho tiêu đề bảng/danh sách chức năng.
+    """
+    t = normalize_whitespace(text)
+    if not t:
+        return True
+    low = t.lower()
+    if TABLE_HEADER_RE.search(low):
+        return True
+    # Bảng đặc tả CSDL (nhiều kiểu dữ liệu SQL) — cấu trúc bảng, không phải văn xuôi.
+    if len(_SQL_TYPE_RE.findall(t)) >= 2:
+        return True
+    if len(_NUMBERED_ITEM_RE.findall(low)) >= 3:
+        return True
+    # Danh sách từ 3 mục bullet trở lên (gạch đầu dòng definitions/chức năng...).
+    if len(_BULLET_MARKER_RE.findall(t)) >= 3:
+        return True
+    # Boilerplate thể chế chiếm ưu thế trong đoạn ngắn (lời cảm ơn, giới thiệu trường...).
+    if count_words(t) < 80 and INSTITUTION_BOILERPLATE_RE.search(low):
+        return True
     return False
 
 
