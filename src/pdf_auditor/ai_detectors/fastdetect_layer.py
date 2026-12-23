@@ -22,10 +22,35 @@ from ..text_utils import analysis_text, count_words
 from .calibration import fastdetect_score_to_prob
 
 
-def compute_fast_detect_gpt_windowed(logits: Any, labels: Any, window_tokens: int = 128) -> float:
+def aggregate_window_scores(scores: List[float], agg: str = "mean") -> float:
+    """Gộp điểm các cửa sổ 128 token (pure Python, dễ kiểm thử).
+
+    - mean: trung bình (mặc định, đã hiệu chuẩn).
+    - p75 : bách phân vị 75 — giảm pha loãng khi chỉ một phần đoạn là AI.
+    - max : cửa sổ AI mạnh nhất.
+    """
+    vals = [float(s) for s in scores if math.isfinite(float(s))]
+    if not vals:
+        return 0.0
+    if agg == "mean":
+        return float(np.mean(vals))
+    if agg == "max":
+        return float(np.max(vals))
+    if agg == "p75":
+        return float(np.percentile(vals, 75))
+    raise ValueError(f"agg không hỗ trợ: {agg}")
+
+
+def compute_fast_detect_gpt_windowed(
+    logits: Any,
+    labels: Any,
+    window_tokens: int = 128,
+    agg: str = "mean",
+) -> float:
     """
     Fast-DetectGPT giải tích có chuẩn hóa cửa sổ độ dài (mặc định 128 token):
     Loại bỏ sai lệch tăng theo sqrt(L) giữa đoạn ngắn và đoạn dài.
+    `agg` chọn cách gộp điểm các cửa sổ: mean | p75 | max.
     """
     import torch
 
@@ -65,7 +90,7 @@ def compute_fast_detect_gpt_windowed(logits: Any, labels: Any, window_tokens: in
         if math.isfinite(d_tail):
             win_scores.append(d_tail)
 
-    return round(float(np.mean(win_scores)), 4) if win_scores else 0.0
+    return round(aggregate_window_scores(win_scores, agg), 4) if win_scores else 0.0
 
 
 def load_fastdetect_model(device_str: str) -> Tuple[Any, Any, str]:
@@ -196,6 +221,7 @@ def run_fast_detect_and_sentence_layer(
                             out.logits[:, start_idx:-1, :],
                             input_ids[:, lbl_start:],
                             config.fastdetect_window_tokens,
+                            config.fastdetect_window_agg,
                         )
                     except RuntimeError as exc:
                         if "out of memory" in str(exc).lower() and device_str == "cuda":
@@ -203,7 +229,10 @@ def run_fast_detect_and_sentence_layer(
                             short_ids = own_ids[:, :256].to(model_device)
                             out = model(input_ids=short_ids, use_cache=False)
                             scores[key] = compute_fast_detect_gpt_windowed(
-                                out.logits[:, :-1, :], short_ids[:, 1:], config.fastdetect_window_tokens
+                                out.logits[:, :-1, :],
+                                short_ids[:, 1:],
+                                config.fastdetect_window_tokens,
+                                config.fastdetect_window_agg,
                             )
                         else:
                             raise
@@ -218,7 +247,10 @@ def run_fast_detect_and_sentence_layer(
                 try:
                     out = model(input_ids=input_ids, use_cache=False)
                     scores[key] = compute_fast_detect_gpt_windowed(
-                        out.logits[:, :-1, :], input_ids[:, 1:], config.fastdetect_window_tokens
+                        out.logits[:, :-1, :],
+                        input_ids[:, 1:],
+                        config.fastdetect_window_tokens,
+                        config.fastdetect_window_agg,
                     )
                 except RuntimeError as exc:
                     if "out of memory" in str(exc).lower() and device_str == "cuda":
@@ -226,7 +258,10 @@ def run_fast_detect_and_sentence_layer(
                         short_ids = input_ids[:, :256]
                         out = model(input_ids=short_ids, use_cache=False)
                         scores[key] = compute_fast_detect_gpt_windowed(
-                            out.logits[:, :-1, :], short_ids[:, 1:], config.fastdetect_window_tokens
+                            out.logits[:, :-1, :],
+                            short_ids[:, 1:],
+                            config.fastdetect_window_tokens,
+                            config.fastdetect_window_agg,
                         )
                     else:
                         raise
@@ -234,22 +269,24 @@ def run_fast_detect_and_sentence_layer(
 
             # Soi chi tiết cấp Câu (Sentence-level) cho các đoạn có khả năng AI >= 55%
             if config.enable_sentence_drilldown:
+                drill_min = config.sentence_drilldown_min_prob
                 suspect_paras = [
                     para
                     for para, _ in para_items
-                    if bino_probs_by_para.get((para.page_num, para.para_index), 0.0) >= 55.0
+                    if bino_probs_by_para.get((para.page_num, para.para_index), 0.0) >= drill_min
                     or fastdetect_score_to_prob(
                         scores.get((para.page_num, para.para_index), 0.0),
                         config.fastdetect_midpoint,
                         config.fastdetect_slope,
                     )
-                    >= 55.0
+                    >= drill_min
                 ]
                 if suspect_paras:
                     for para in tqdm(suspect_paras, desc="Soi chi tiết cấp Câu (đoạn nghi AI)", unit="đoạn"):
                         scan = analysis_text(para.text, config.exclude_quotes)
                         sents = [s.strip() for s in SENTENCE_SPLIT_RE.split(scan) if count_words(s) >= 12]
                         scored_sents: List[SentenceScore] = []
+                        all_sent_probs: List[float] = []
                         for s in sents:
                             enc_s = tokenizer(s, return_tensors="pt", truncation=True, max_length=192)
                             s_ids = enc_s["input_ids"].to(model_device)
@@ -261,8 +298,15 @@ def run_fast_detect_and_sentence_layer(
                             p_s = fastdetect_score_to_prob(d_s, config.fastdetect_midpoint + 0.35, config.fastdetect_slope)
                             if any(c in s.lower() for c in VN_AI_CLICHES):
                                 p_s = min(99.0, round(p_s + 4.0, 1))
+                            all_sent_probs.append(p_s)
                             if p_s >= 65.0:
                                 scored_sents.append(SentenceScore(text=s, ai_prob=p_s))
+                        if all_sent_probs:
+                            para.sentence_ai_mean = round(float(np.mean(all_sent_probs)), 1)
+                            para.sentence_ai_max = round(float(np.max(all_sent_probs)), 1)
+                            para.sentence_ai_ratio_high = round(
+                                sum(1 for p in all_sent_probs if p >= 65.0) / len(all_sent_probs), 3
+                            )
                         scored_sents.sort(key=lambda x: x.ai_prob, reverse=True)
                         para.flagged_sentences = scored_sents[:3]
     finally:
