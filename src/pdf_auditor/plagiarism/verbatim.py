@@ -19,7 +19,7 @@ except ImportError:
     import fitz  # type: ignore
 
 from ..models import AuditConfig, PageResult, ParagraphResult, PlagiarismMatch
-from ..text_utils import count_words, normalize_whitespace
+from ..text_utils import count_words, is_boilerplate_or_structural, normalize_whitespace
 
 
 def merge_intervals(intervals: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
@@ -464,6 +464,14 @@ def run_verbatim_plagiarism_layer(
                 snippet = para.text[rel_s:rel_e].strip()
                 if len(snippet) < config.plagiarism_min_span_chars:
                     continue
+                # Chế độ NỘI BỘ: bỏ qua mảnh khớp ngắn hoặc boilerplate/cấu trúc (tên trường,
+                # học phần, tiêu đề bảng Use Case, danh sách chức năng...) — lặp lại tự nhiên,
+                # không phải đạo văn. Chỉ giữ khối văn xuôi thực chất đủ dài.
+                if mode == "self":
+                    if (ov_e - ov_s) < config.self_plagiarism_min_span_chars:
+                        continue
+                    if is_boilerplate_or_structural(snippet):
+                        continue
                 dk = (src_lbl, rel_s // 10, rel_e // 10)
                 if dk in seen_keys:
                     continue
@@ -478,10 +486,18 @@ def run_verbatim_plagiarism_layer(
                 m_len = sum(e - s for s, e in merged)
                 matched_chars += m_len
                 para.plagiarism_pct = round(min(100.0, m_len / max(1, len(para.text)) * 100.0), 1)
-                para.is_plagiarized = (
-                    para.plagiarism_pct >= config.plagiarism_para_pct_threshold
-                    or max(e - s for s, e in merged) >= max(90, config.noise_t * 3)
-                )
+                max_span = max(e - s for s, e in merged)
+                if mode == "self":
+                    # Nội bộ: chỉ gắn cờ khi vừa đủ tỷ lệ vừa có khối văn xuôi dài thực chất.
+                    para.is_plagiarized = (
+                        para.plagiarism_pct >= config.self_plagiarism_para_pct_threshold
+                        and max_span >= config.self_plagiarism_min_span_chars
+                    )
+                else:
+                    para.is_plagiarized = (
+                        para.plagiarism_pct >= config.plagiarism_para_pct_threshold
+                        or max_span >= max(90, config.noise_t * 3)
+                    )
 
         page_obj.plagiarism_pct = round(min(100.0, matched_chars / max(1, total_chars) * 100.0), 1)
         page_obj.plagiarism_sources = page_sources[:8]

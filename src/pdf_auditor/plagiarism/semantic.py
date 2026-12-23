@@ -13,7 +13,7 @@ import numpy as np
 from ..constants import MODEL_EMBEDDING_SEMANTIC, MODEL_REVISIONS
 from ..models import AuditConfig, PageResult, SemanticMatch
 from ..runtime import cleanup_vram, ensure_safe_hf_cache, purge_hf_model_cache, resolve_device
-from ..text_utils import analysis_text, count_words
+from ..text_utils import analysis_text, count_words, is_structural_paragraph
 
 
 def tfidf_fallback_embeddings(texts: List[str]) -> np.ndarray:
@@ -182,6 +182,10 @@ def run_semantic_bge_layer(
         row = para_rows.get(i, np.zeros(n_ref, dtype=np.float32))
         candidates: List[Tuple[float, str, str]] = []
         if mode == "self":
+            # Nội bộ: đoạn cấu trúc bảng/danh sách/boilerplate không phải paraphrase đạo văn.
+            if is_structural_paragraph(para.text):
+                para.semantic_max_pct = 0.0
+                continue
             best_by_para: Dict[int, float] = {}
             for j, (other_idx, _w) in enumerate(target_windows):
                 other = all_paras[other_idx]
@@ -191,10 +195,12 @@ def run_semantic_bge_layer(
                 if sim > best_by_para.get(other_idx, -1.0):
                     best_by_para[other_idx] = sim
             for other_idx, sim in best_by_para.items():
-                if sim >= threshold:
-                    other = all_paras[other_idx]
+                other = all_paras[other_idx]
+                if sim >= threshold and not is_structural_paragraph(other.text):
                     candidates.append((sim, f"Trang PDF {other.page_num} (Trùng ý nội bộ)", other.text[:180]))
-            max_sim = max(best_by_para.values(), default=0.0)
+            # Chỉ hiển thị độ tương đồng khi có cặp thực sự vượt ngưỡng (tránh bày con số
+            # 70-85% gây hiểu nhầm dù không có phát hiện paraphrase nào).
+            max_sim = max((c[0] for c in candidates), default=0.0)
         else:
             max_sim = float(np.max(row)) if row.size > 0 else 0.0
             for j in np.where(row >= threshold)[0]:

@@ -19,6 +19,7 @@ from .text_utils import (
     count_words,
     detect_noise_page,
     is_caption_block,
+    is_front_matter_start,
     is_margin_artifact,
     is_references_or_appendix_start,
     mask_quoted_segments_same_len,
@@ -199,6 +200,8 @@ def extract_pdf(pdf_path: str, config: AuditConfig) -> List[PageResult]:
                     continue
 
             skip_reason = detect_noise_page(page_num, raw_page_lines, non_caption_words, config.min_words)
+            if skip_reason is None and is_front_matter_start(raw_page_lines, page_num, total_pages):
+                skip_reason = "Trang front-matter (lời cảm ơn / cam đoan / nhận xét / mục lục)"
             if skip_reason is not None:
                 results.append(
                     PageResult(
