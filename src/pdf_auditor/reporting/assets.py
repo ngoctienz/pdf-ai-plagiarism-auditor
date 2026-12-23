@@ -14,7 +14,7 @@ DASHBOARD_CSS = """
   .brand { font-size:12px; text-transform:uppercase; letter-spacing:1.2px; color:#7dd3fc; font-weight:700; margin-bottom:6px; }
   .topbar h1 { margin:0; font-size:23px; }
   .meta-line { margin-top:8px; font-size:13px; color:#cbd5e1; display:flex; flex-wrap:wrap; gap:14px; }
-  .main { margin-top:-22px; padding-bottom:60px; }
+  .main { margin-top:14px; padding-bottom:60px; }
   .kpi-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(225px,1fr)); gap:14px; margin-bottom:20px; }
   .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); box-shadow:0 1px 3px rgba(15,23,42,.08); padding:18px; }
   .kpi-card { display:flex; align-items:center; justify-content:space-between; gap:10px; }
