@@ -5,7 +5,26 @@ from __future__ import annotations
 import gc
 import os
 import shutil
+import warnings
 from pathlib import Path
+
+
+def configure_runtime_env() -> None:
+    """Cấu hình môi trường & bộ lọc cảnh báo để log gọn, tránh dòng trông như lỗi.
+
+    - Tắt TensorFlow trong transformers (`USE_TF=0`) và ẩn log C++ của TF
+      (`TF_CPP_MIN_LOG_LEVEL=3`): Colab cài sẵn TensorFlow nên khi nạp mô hình sẽ in
+      "WARNING: All log messages before absl::InitializeLog()..." + thông báo
+      "cpu_feature_guard" của TF — vô hại nhưng trông giống lỗi.
+    - Ẩn cảnh báo deprecation "`torch_dtype` is deprecated! Use `dtype` instead!" do
+      thư viện bên thứ ba (binoculars/transformers) phát ra lúc nạp mô hình.
+    - Giảm log ồn ào của transformers/tokenizers.
+    """
+    os.environ.setdefault("USE_TF", "0")
+    os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
+    os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    warnings.filterwarnings("ignore", message=r".*`?torch_dtype`? is deprecated.*")
 
 
 def cleanup_vram(stage_label: str = "") -> None:

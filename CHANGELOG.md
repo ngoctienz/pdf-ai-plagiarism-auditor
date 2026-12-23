@@ -40,6 +40,7 @@ Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây 
   - Tầng 4A self bỏ qua mảnh khớp ngắn (`self_plagiarism_min_span_chars=120`) và boilerplate/cấu trúc (`is_boilerplate_or_structural`): tên trường/khoa/bộ môn, tên học phần/đề tài, tiêu đề bảng Use Case, danh sách chức năng BFD/DFD đánh số, bảng đặc tả CSDL. Ngưỡng gắn cờ riêng cho self (`self_plagiarism_para_pct_threshold=30` AND span đủ dài); chế độ external giữ nguyên ngưỡng cũ.
   - Tầng 4B self không gắn cờ paraphrase cho đoạn cấu trúc bảng/danh sách/boilerplate (`is_structural_paragraph`) và chỉ hiển thị `semantic_max_pct` khi có cặp thực sự vượt ngưỡng — hết cảnh bày con số tương đồng 70–85% gây hiểu nhầm dù không có phát hiện.
   - Thêm `tests/test_self_mode_false_positives.py` (9 test) tái hiện các ca báo giả và bảo đảm copy văn xuôi thực chất đủ dài vẫn bị phát hiện ở cả self lẫn external.
+- **Log gọn, hết dòng trông như lỗi khi chạy Colab:** thêm `configure_runtime_env()` (gọi khi import gói và đầu `run_pipeline`) đặt `USE_TF=0`, `TF_CPP_MIN_LOG_LEVEL=3`, `TRANSFORMERS_VERBOSITY=error`, `TOKENIZERS_PARALLELISM=false` để tắt log TensorFlow (`absl::InitializeLog`, `cpu_feature_guard`) và ẩn cảnh báo deprecation `` `torch_dtype` is deprecated `` do `binoculars`/`transformers` phát ra lúc nạp mô hình. Các cảnh báo này vốn vô hại (báo cáo vẫn chạy xong), chỉ gây hiểu nhầm là lỗi. Thêm `tests/test_runtime_env.py`.
 
 ## [3.2.0] - 2026-12-14
 

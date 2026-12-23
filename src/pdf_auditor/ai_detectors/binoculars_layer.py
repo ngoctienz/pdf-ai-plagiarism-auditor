@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import warnings
 from typing import Dict, List, Tuple
 
 import numpy as np
@@ -62,12 +63,16 @@ def run_binoculars_layer(
                         "đang tải nhánh mặc định -> kết quả có thể không tái lập 100%."
                     )
 
-                bino = Binoculars(
-                    observer_name_or_path=obs_path,
-                    performer_name_or_path=perf_path,
-                    use_bfloat16=False,
-                    max_token_observed=512,
-                )
+                # Thư viện `binoculars` gọi from_pretrained với `torch_dtype=` -> transformers mới
+                # in cảnh báo deprecation trông như lỗi; ẩn riêng cảnh báo đó khi nạp mô hình.
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", message=r".*`?torch_dtype`? is deprecated.*")
+                    bino = Binoculars(
+                        observer_name_or_path=obs_path,
+                        performer_name_or_path=perf_path,
+                        use_bfloat16=False,
+                        max_token_observed=512,
+                    )
                 break
             except Exception as load_exc:
                 if attempt == 1 and (
