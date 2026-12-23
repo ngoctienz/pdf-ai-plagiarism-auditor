@@ -33,6 +33,20 @@ _MEDIUM_CLICHES = {
     "cần lưu ý rằng", "tổng kết lại", "nhằm mục đích", "đảm bảo tính",
 }
 
+# Từ chức năng tiếng Việt phổ biến (đặc trưng phân bố văn phong, không phụ thuộc chủ đề).
+_FUNC_WORDS = frozenset((
+    "và", "của", "là", "có", "được", "trong", "cho", "với", "đã", "này",
+    "không", "những", "các", "một", "để", "khi", "từ", "theo", "về", "đến",
+    "cũng", "như", "tại", "do", "bởi", "nên", "nhưng", "hoặc", "nếu", "thì",
+    "mà", "rằng", "vì", "đang", "sẽ", "làm", "ra", "vào", "lại", "còn",
+))
+# Cụm mở đầu câu mang tính chuyển ý / kết nối học thuật.
+_SENTENCE_CONNECTORS = (
+    "ngoài ra", "bên cạnh đó", "tuy nhiên", "nhìn chung", "tóm lại", "hơn nữa",
+    "thêm vào đó", "do đó", "vì vậy", "mặt khác", "trong khi đó", "cuối cùng",
+    "đầu tiên", "thứ hai", "bên cạnh", "hơn thế nữa", "qua đó", "nhờ đó",
+)
+
 
 def _cliche_weight(phrase: str) -> float:
     if phrase in _WEAK_CLICHES:
@@ -40,6 +54,21 @@ def _cliche_weight(phrase: str) -> float:
     if phrase in _MEDIUM_CLICHES:
         return 0.6
     return 1.0
+
+
+def cliche_density_per_100w(text: str) -> Tuple[float, int, List[str]]:
+    """Trả về (mật độ cụm AI có trọng số / 100 từ, số hit làm tròn, danh sách cụm khớp)."""
+    low_text = text.lower()
+    weighted_hits = 0.0
+    matched_cliches: List[str] = []
+    for phrase in VN_AI_CLICHES:
+        cnt = low_text.count(phrase)
+        if cnt > 0:
+            weighted_hits += cnt * _cliche_weight(phrase)
+            matched_cliches.append(phrase)
+    cliche_hits = int(round(weighted_hits))
+    cliche_per_100w = (weighted_hits / max(1, count_words(text))) * 100.0
+    return cliche_per_100w, cliche_hits, matched_cliches
 
 
 def compute_stylometry_vn(text: str, vi_tokenize_fn: Any = None) -> Tuple[float, float, float, int, List[str]]:
@@ -84,17 +113,7 @@ def compute_stylometry_vn(text: str, vi_tokenize_fn: Any = None) -> Tuple[float,
             )
         ttr_ai = max(0.0, min(100.0, (0.80 - ttr_val) / 0.28 * 100.0))
 
-    low_text = text.lower()
-    weighted_hits = 0.0
-    matched_cliches: List[str] = []
-    for phrase in VN_AI_CLICHES:
-        cnt = low_text.count(phrase)
-        if cnt > 0:
-            weighted_hits += cnt * _cliche_weight(phrase)
-            matched_cliches.append(phrase)
-    cliche_hits = int(round(weighted_hits))
-
-    cliche_per_100w = (weighted_hits / max(1, count_words(text))) * 100.0
+    cliche_per_100w, cliche_hits, matched_cliches = cliche_density_per_100w(text)
     cliche_ai = max(5.0, min(100.0, 5.0 + cliche_per_100w * 18.0))
 
     heuristic = 0.35 * burst_ai + 0.25 * ttr_ai + 0.40 * cliche_ai
@@ -108,25 +127,35 @@ def compute_stylometry_vn(text: str, vi_tokenize_fn: Any = None) -> Tuple[float,
     else:
         feats = _extract_logistic_features(text, cliche_per_100w, words_total)
         logistic = _logistic_stylo_prob(feats)
-        w_log = min(0.75, (words_total - 90) / 130.0 * 0.75)
+        # Văn càng dài, trọng số mô hình logistic càng tăng; từ ~220 từ trở lên
+        # dùng hoàn toàn logistic (hiệu chuẩn tốt hơn heuristic, xem benchmarks/).
+        w_log = min(1.0, (words_total - 90) / 130.0)
         stylo_prob = (1.0 - w_log) * heuristic + w_log * logistic
     return round(stylo_prob, 1), round(std_l, 2), round(ttr_val, 3), cliche_hits, matched_cliches
 
 
 def _extract_logistic_features(text: str, cliche_per_100w: float, words_total: int) -> List[float]:
-    """Trích đúng 6 đặc trưng logistic với tokenizer cố định (khớp 100% lúc huấn luyện)."""
+    """Trích đúng 13 đặc trưng logistic với tokenizer cố định (khớp 100% lúc huấn luyện).
+
+    Thứ tự: [cv độ dài câu, cụm AI/100 từ, MATTR, số/100 từ, lặp bigram,
+    dấu câu/100 từ, từ chức năng/100 từ, đa dạng từ mở đầu câu, tỷ lệ câu mở
+    đầu bằng từ nối, dấu phẩy/câu, tỷ lệ câu dài (>30 tiếng), tỷ lệ câu ngắn
+    (<12 tiếng), độ dài từ trung bình]. Không dùng độ dài văn bản làm đặc trưng.
+    """
     raw_sents = [s.strip() for s in re.split(r"(?<=[.!?…])\s+|\n+", text) if s.strip()]
     sent_lengths: List[int] = []
+    first_toks: List[str] = []
     for sent in raw_sents:
-        toks = re.findall(r"[A-Za-zÀ-ỹ0-9_]+", sent)
+        toks = re.findall(r"[A-Za-zÀ-ỹ0-9]+", sent)
         if len(toks) >= 3:
             sent_lengths.append(len(toks))
+            first_toks.append(toks[0].lower())
     if len(sent_lengths) >= 2:
         cv_val = float(np.std(sent_lengths)) / max(1.0, float(np.mean(sent_lengths)))
     else:
         cv_val = 0.35
 
-    words_basic = [w.lower() for w in re.findall(r"[A-Za-zÀ-ỹ][A-Za-zÀ-ỹ0-9_]*", text)]
+    words_basic = [w.lower() for w in re.findall(r"[A-Za-zÀ-ỹ][A-Za-zÀ-ỹ0-9]*", text)]
     n_w = len(words_basic)
     if n_w == 0:
         mattr = 0.0
@@ -142,6 +171,16 @@ def _extract_logistic_features(text: str, cliche_per_100w: float, words_total: i
 
     bigrams = list(zip(words_basic, words_basic[1:]))
     rep_bigram = 1.0 - len(set(bigrams)) / max(1, len(bigrams))
+    n_sents = max(1, len(raw_sents))
+    func_rate = sum(1 for w in words_basic if w in _FUNC_WORDS) / max(1, n_w) * 100.0
+    start_div = len(set(first_toks)) / max(1, len(first_toks))
+    conn_starts = sum(
+        1 for s in raw_sents if any(s.lower().startswith(c) for c in _SENTENCE_CONNECTORS)
+    ) / n_sents
+    commas_per_sent = len(re.findall(r"[,;:]", text)) / n_sents
+    long_sent = sum(1 for l in sent_lengths if l > 30) / max(1, len(sent_lengths))
+    short_sent = sum(1 for l in sent_lengths if l < 12) / max(1, len(sent_lengths))
+    avg_word_len = float(np.mean([len(w) for w in words_basic])) if words_basic else 0.0
     return [
         cv_val,
         cliche_per_100w,
@@ -149,23 +188,41 @@ def _extract_logistic_features(text: str, cliche_per_100w: float, words_total: i
         len(re.findall(r"\d+", text)) / max(1, words_total) * 100.0,
         rep_bigram,
         len(re.findall(r"[,;:]", text)) / max(1, words_total) * 100.0,
+        func_rate,
+        start_div,
+        conn_starts,
+        commas_per_sent,
+        long_sent,
+        short_sent,
+        avg_word_len,
     ]
 
 
-# Hệ số logistic huấn luyện trên mẫu phân tầng ICCIES-2025-DetectAI/
-# vietnamese_news_human_ai (CC BY 4.0), đặc trưng:
-# [cv độ dài câu, cụm AI/100 từ, MATTR, số/100 từ, lặp bigram, dấu câu/100 từ].
-# Không dùng độ dài văn bản làm đặc trưng (tránh học vẹt tương quan độ dài).
-_LOGI_MU = (0.404587, 0.168112, 0.882468, 2.054786, 0.125098, 5.818984)
-_LOGI_SD = (0.167711, 0.216792, 0.043465, 2.389164, 0.059919, 2.11217)
-_LOGI_W = (0.07767, -1.025339, 1.402121, 0.648117, -0.376722, 0.195538, 0.042336)
+# Hệ số logistic huấn luyện lại trên mẫu lớn ICCIES-2025-DetectAI/vietnamese_news_human_ai
+# (CC BY 4.0; ~3.000 bài/lớp, chia sẻ đặc trưng với mẫu kiểm tra riêng), 13 đặc trưng:
+# [cv, cụm AI/100 từ, MATTR, số/100 từ, lặp bigram, dấu câu/100 từ, từ chức năng/100 từ,
+#  đa dạng từ mở đầu, tỷ lệ câu mở đầu bằng từ nối, dấu phẩy/câu, câu dài, câu ngắn,
+#  độ dài từ trung bình]. Không dùng độ dài văn bản làm đặc trưng.
+_LOGI_MU = (
+    0.397258, 0.166424, 0.88397, 2.078639, 0.12778, 5.771507, 18.864546,
+    0.889283, 0.054625, 1.916054, 0.51296, 0.06371, 3.46678,
+)
+_LOGI_SD = (
+    0.163669, 0.226813, 0.044621, 2.58094, 0.067053, 2.167125, 4.382781,
+    0.113522, 0.078087, 1.160482, 0.24548, 0.112584, 0.147998,
+)
+_LOGI_W = (
+    -0.809015, 1.495655, 1.122451, -0.433248, 0.693711, 1.112584, 0.951618,
+    -0.491097, 0.196415, -1.113859, 0.662407, -0.722503, -0.496194,
+)
+_LOGI_B = 0.014687
 
 
 def _logistic_stylo_prob(feats: List[float]) -> float:
-    z = _LOGI_W[0]
+    z = _LOGI_B
     for i, x in enumerate(feats):
         clipped = min(max(x, _LOGI_MU[i] - 3 * _LOGI_SD[i]), _LOGI_MU[i] + 3 * _LOGI_SD[i])
-        z += _LOGI_W[i + 1] * (clipped - _LOGI_MU[i]) / _LOGI_SD[i]
+        z += _LOGI_W[i] * (clipped - _LOGI_MU[i]) / _LOGI_SD[i]
     return 100.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
 

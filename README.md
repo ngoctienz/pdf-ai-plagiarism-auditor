@@ -16,7 +16,7 @@ Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đ�
 1. **Phát hiện AI 3 lớp độc lập (Ensemble 45% + 40% + 15%)**
    - **Lớp 1 — Binoculars (`Qwen/Qwen2.5-1.5B` & `Qwen2.5-1.5B-Instruct`, fp16):** So sánh tỷ lệ Perplexity / Cross-Perplexity tiếng Việt.
    - **Lớp 2 — Fast-DetectGPT chuẩn hóa cửa sổ 128 token (`SeaLLMs/SeaLLMs-v3-1.5B`, fallback `Qwen/Qwen2.5-3B`):** Loại bỏ lệch điểm theo độ dài $\sqrt{L}$ + **Soi chi tiết cấp câu** cho các đoạn nghi AI.
-   - **Lớp 3 — Stylometry tiếng Việt (`pyvi`, 0 GB VRAM):** Đo Burstiness, MATTR/TTR tách từ ghép, mật độ từ nối sáo rỗng và sinh **gợi ý chỉnh sửa cụ thể**.
+   - **Lớp 3 — Stylometry tiếng Việt (13 đặc trưng, 0 GB VRAM):** Burstiness, MATTR/TTR, mật độ từ nối sáo rỗng, từ chức năng, đa dạng từ mở đầu câu, tỷ lệ câu mở đầu bằng từ nối, câu dài/ngắn, độ dài từ trung bình… (logistic hiệu chuẩn + heuristic) và sinh **gợi ý chỉnh sửa cụ thể**.
 2. **Kiểm tra Đạo văn 3 tầng toàn diện**
    - **Tầng 4A — Copy nguyên văn:** `copydetect` (`filter=False` giữ nguyên dấu tiếng Việt, tự dự phòng thuật toán Winnowing).
    - **Tầng 4B — Paraphrase / Ngữ nghĩa:** `BAAI/bge-m3` (Cosine similarity $\ge 0.85$, tự dự phòng TF-IDF).
@@ -125,6 +125,37 @@ print(result["summary"])
 print(result["html_report"])
 ```
 
+### Chế độ độ nhạy (preset) & hiệu chuẩn
+
+Ba preset trong `AuditConfig.sensitivity` (giá trị tùy chỉnh tường minh luôn được ưu tiên):
+
+| Preset | Mục tiêu | Thay đổi so với `balanced` |
+| --- | --- | --- |
+| `strict` | Giảm dương tính giả | `ai_high_threshold=80`, `ai_medium_threshold=62`, `shrinkage_k=60` |
+| `balanced` | Mặc định hiện hành | `ai_high_threshold=75`, `ai_medium_threshold=55`, `shrinkage_k=40` |
+| `screening` | Tăng độ nhạy sàng lọc | `ai_medium_threshold=50`, `shrinkage_k=25`, soi câu từ 45%, đoạn tin cậy thấp (<60 từ/bullet) chỉ được lên **vàng**, không bao giờ lên đỏ |
+
+```bash
+# Chế độ ưu tiên độ nhạy khi rà soát thủ công toàn bộ tài liệu
+pdf-auditor --pdf report.pdf --out-dir ./ket_qua --sensitivity screening
+
+# Chế độ thận trọng khi chỉ muốn cảnh báo chắc chắn
+pdf-auditor --pdf report.pdf --out-dir ./ket_qua --sensitivity strict
+```
+
+Muốn cập nhật `midpoint/slope`, `shrinkage_k`, trọng số Ensemble bằng số đo thật (không đoán tay):
+
+```bash
+# 1) Chạy trên Colab GPU để xuất điểm thô từng lớp
+python benchmarks/benchmark.py --source iccsies --scorer ensemble \
+  --dump-scores benchmarks/scores_iccsies_neural.jsonl --out benchmarks/results_iccsies_ensemble.json
+# 2) Fit hiệu chuẩn + trọng số ngoại tuyến (không cần GPU)
+python benchmarks/fit_calibration.py --scores benchmarks/scores_iccsies_neural.jsonl \
+  --out benchmarks/calibration_fit.json
+```
+
+> Script in ra `drop_in_snippet` gồm `midpoint/slope/shrinkage_k` và trọng số Ensemble gợi ý để cập nhật `models.py`, kèm so sánh AUROC/PR-AUC/log-loss trên tập holdout giữa pipeline mặc định và pipeline đã fit.
+
 ### Tham số CLI chính
 
 | Tham số | Mặc định | Mô tả |
@@ -139,6 +170,10 @@ print(result["html_report"])
 | `--no-exclude-quotes` | `False` | Không loại trừ trích dẫn trong ngoặc kép |
 | `--no-exclude-references` | `False` | Không loại trừ mục Tài liệu tham khảo / Phụ lục |
 | `--no-sentence-drilldown` | `False` | Tắt soi chi tiết cấp câu cho đoạn nghi AI |
+| `--sensitivity` | `balanced` | Preset độ nhạy: `strict` (giảm dương tính giả) / `balanced` / `screening` (ưu tiên độ nhạy sàng lọc) |
+| `--window-agg` | `mean` | Gộp điểm Fast-DetectGPT qua các cửa sổ 128 token (`mean` / `p75` / `max`) |
+| `--drilldown-min-prob` | theo preset (`55`, screening `45`) | Ngưỡng nghi AI (%) để bật soi chi tiết cấp câu |
+| `--sentence-signal` / `--no-sentence-signal` | `False` | Tín hiệu cấp câu thử nghiệm: nâng đoạn trộn người+AI lên mức vàng (không bao giờ lên đỏ) |
 | `--ocr` | `False` | Bật OCR (Tesseract `vie+eng`) cho trang PDF dạng ảnh scan |
 | `--device` | `auto` | Thiết bị chạy mô hình (`auto`, `cuda`, `cpu`) |
 | `--skip-ai` / `--skip-plagiarism` | `False` | Bỏ qua riêng nhánh AI hoặc nhánh Đạo văn |
@@ -212,21 +247,40 @@ Bộ test hiện tại kiểm chứng logic loại trừ trích dẫn, ensemble,
 
 ## Độ chính xác & benchmark
 
-Các cơ chế giảm sai số trong v3.1.0:
+Các cơ chế giảm sai số hiện có:
 
 - **Chuẩn hóa Unicode NFC** (dấu tiếng Việt dạng tổ hợp trong PDF), ligature và ký tự zero-width trước mọi lớp chấm; che trích dẫn, tham chiếu `[1]`, URL/DOI.
 - **Cửa sổ ngữ cảnh ~170 từ** cho lớp neural: đoạn ngắn được ghép đoạn kề cùng trang thay vì chấm riêng lẻ đầy nhiễu; xác suất neural được kéo về trung tính khi văn ngắn (hiệu chuẩn theo độ dài).
 - **Độ tin cậy/abstain:** đoạn quá ngắn hoặc nhiều số liệu/công thức bị đánh dấu độ tin cậy thấp và không gắn cờ đỏ.
-- **Stylometry hiệu chuẩn trên dữ liệu thật:** mô hình logistic (đặc trưng văn phong, không dùng độ dài) huấn luyện trên mẫu phân tầng của ICCIES-2025, trộn theo độ dài văn bản với heuristic cũ.
+- **Stylometry hiệu chuẩn lại trên dữ liệu thật (13 đặc trưng):** mô hình logistic (không dùng độ dài văn bản làm đặc trưng) huấn luyện trên ~3.000 bài/lớp của ICCIES-2025, trộn theo độ dài với heuristic cũ (từ ~220 từ dùng hoàn toàn logistic); ngưỡng vote lớp nâng từ 65 lên **70** để giữ FPR thấp.
 - **Đạo văn:** chunk tham chiếu/đích dạng cửa sổ chồng lấp ~100 từ, ngưỡng riêng cho TF-IDF dự phòng, đối chiếu nguyên văn bỏ qua khác biệt dấu câu, độ khớp web tính theo chuỗi từ liên tiếp.
+- **Preset độ nhạy** (`--sensitivity strict|balanced|screening`), cờ `--window-agg mean|p75|max` cho Fast-DetectGPT và thống kê cấp câu (xem mục Chế độ độ nhạy).
 
-Số đo hiện có (riêng lớp stylometry, miền tin tức, mẫu ICCIES-2025 gồm 500 bài 200–400 từ **khác** mẫu huấn luyện): **AUROC 0,907**; tại ngưỡng 65, bắt được 61,6% bài AI với 2,4% bài người bị gắn cờ nhầm. Đây không phải độ chính xác toàn hệ thống và không suy ra cho luận văn.
+Số đo hiện có (riêng lớp stylometry, miền tin tức, mẫu ICCIES-2025 500 bài 200–400 từ **khác** mẫu huấn luyện; `benchmarks/results_iccsies_stylometry.json`):
 
-Chạy lại benchmark hoặc đo trên dữ liệu của bạn:
+- **AUROC test 0,9486** (CI 95% bootstrap: 0,9163–0,9750); **PR-AUC test 0,9472**; **ECE 0,0297** / Brier 0,0867.
+- Tại ngưỡng 75: bắt được **78,4%** bài AI với **5,6%** bài người bị gắn cờ nhầm; ngưỡng chọn theo FPR mục tiêu 1% (82,1) đạt TPR 72,8% / FPR 3,2% trên test (FPR mục tiêu tính trên tập hiệu chuẩn).
+- Bản trước khi huấn luyện lại (6 đặc trưng, ngưỡng 65): AUROC test 0,9106, TPR 61,6% / FPR 2,4%, ECE 0,0903.
+- Trên mẫu kiểm tra lớn hơn 2.000 bài (1.000/lớp, lấy từ các đoạn khác của ICCIES): AUROC 0,9393, ECE 0,031 → kết luận tương đương.
+- Lưu ý lát cắt độ dài: bucket `120-250 từ` chỉ có 1 bài AI (bài AI của ICCIES dài hơn một cách hệ thống) nên bị đánh dấu `reliable=false`; không đọc AUROC của lát cắt này.
+
+Đây **không phải** độ chính xác toàn hệ thống và không suy ra cho luận văn. Chạy lại benchmark hoặc đo trên dữ liệu miền đích:
 
 ```bash
-python benchmarks/benchmark.py --source iccsies --scorer stylometry
-python benchmarks/benchmark.py --data my_data.jsonl --scorer stylometry
+# Baseline stylometry trên ICCIES (tự tải mẫu, có retry/backoff)
+python benchmarks/benchmark.py --source iccsies --scorer stylometry \
+    --bootstrap 300 --out benchmarks/results_iccsies_stylometry.json
+
+# Chấm điểm thô 2 lớp neural trên Colab GPU rồi fit hiệu chuẩn/trọng số ngoại tuyến
+python benchmarks/benchmark.py --source iccsies --scorer ensemble \
+    --dump-scores benchmarks/scores_iccsies_neural.jsonl --out benchmarks/results_iccsies_ensemble.json
+python benchmarks/fit_calibration.py --scores benchmarks/scores_iccsies_neural.jsonl
+
+# Huấn luyện lại hệ số stylometry (dùng tập nhãn miền đích)
+python benchmarks/train_stylometry.py --data benchmarks/domain_thesis.jsonl
+
+# Benchmark tầng đạo văn trên cặp câu/đoạn có nhãn
+python benchmarks/benchmark_plagiarism.py --data benchmarks/plagiarism_seed_pairs.jsonl --engine tfidf
 ```
 
-Chi tiết nguồn dữ liệu và quy tắc đổi ngưỡng: [benchmarks/README.md](benchmarks/README.md).
+Mẫu thu thập tập nhãn miền đích: `benchmarks/domain_dataset_template.jsonl`. Chi tiết nguồn dữ liệu, ý nghĩa từng chỉ số và quy tắc đổi ngưỡng: [benchmarks/README.md](benchmarks/README.md).

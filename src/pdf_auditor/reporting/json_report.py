@@ -74,6 +74,9 @@ def generate_json_report(
                             "cliche_hits": pa.cliche_hits,
                             "matched_cliches": pa.matched_cliches,
                             "flagged_sentences": [asdict(s) for s in pa.flagged_sentences],
+                            "sentence_ai_mean": pa.sentence_ai_mean,
+                            "sentence_ai_max": pa.sentence_ai_max,
+                            "sentence_ai_ratio_high": pa.sentence_ai_ratio_high,
                             "edit_suggestions": pa.edit_suggestions,
                         },
                         "plagiarism": {

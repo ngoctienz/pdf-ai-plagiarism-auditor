@@ -39,6 +39,31 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
         action="store_true",
         help="Bật OCR (Tesseract, ngôn ngữ vie+eng) cho trang PDF dạng ảnh scan không có lớp văn bản.",
     )
+    p.add_argument(
+        "--sensitivity",
+        choices=["strict", "balanced", "screening"],
+        default="balanced",
+        help="Preset độ nhạy: strict (giảm dương tính giả) | balanced (mặc định) | "
+        "screening (ưu tiên độ nhạy, hạ ngưỡng cảnh báo vàng, đoạn ngắn chỉ lên vàng).",
+    )
+    p.add_argument(
+        "--window-agg",
+        choices=["mean", "p75", "max"],
+        default="mean",
+        help="Cách gộp điểm Fast-DetectGPT qua các cửa sổ 128 token (mặc định mean).",
+    )
+    p.add_argument(
+        "--drilldown-min-prob",
+        type=float,
+        default=None,
+        help="Ngưỡng nghi AI (%%) để bật soi chi tiết cấp câu (mặc định theo preset: 55, screening 45).",
+    )
+    p.add_argument(
+        "--sentence-signal",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Bật tín hiệu cấp câu thử nghiệm để nâng đoạn trộn người+AI lên mức vàng",
+    )
     p.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="Thiết bị chạy mô hình.")
     p.add_argument("--skip-ai", action="store_true", help="Bỏ qua bước kiểm tra AI (chỉ chạy đạo văn).")
     p.add_argument("--skip-plagiarism", action="store_true", help="Bỏ qua bước kiểm tra đạo văn (chỉ chạy AI).")
@@ -52,6 +77,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
 
 
 def _build_config(a: argparse.Namespace) -> AuditConfig:
+    extra = {}
+    if a.drilldown_min_prob is not None:
+        extra["sentence_drilldown_min_prob"] = a.drilldown_min_prob
     return AuditConfig(
         pdf_path=a.pdf,
         ref_dir=a.ref_dir,
@@ -67,10 +95,14 @@ def _build_config(a: argparse.Namespace) -> AuditConfig:
         exclude_references=not a.no_exclude_references,
         enable_sentence_drilldown=not a.no_sentence_drilldown,
         enable_ocr=a.ocr,
+        sensitivity=a.sensitivity,
+        fastdetect_window_agg=a.window_agg,
+        use_sentence_signal=a.sentence_signal,
         device=a.device,
         skip_ai=a.skip_ai,
         skip_plagiarism=a.skip_plagiarism,
         mock_ai=a.mock_ai,
+        **extra,
     )
 
 

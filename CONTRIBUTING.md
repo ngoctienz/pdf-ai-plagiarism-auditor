@@ -28,7 +28,8 @@ pytest -v
 | Thay đổi cột báo cáo CSV hoặc ghi chú trên PDF | `src/pdf_auditor/reporting/csv_report.py` & `annotator.py` |
 | Thay đổi cấu trúc xuất dữ liệu JSON | `src/pdf_auditor/reporting/json_report.py` |
 | Tăng phiên bản phát hành (chỉ sửa 1 chỗ duy nhất) | `src/pdf_auditor/_version.py` + ghi mục mới trong `CHANGELOG.md` |
-| Hiệu chuẩn lại ngưỡng / đo độ chính xác | `benchmarks/benchmark.py` (xem `benchmarks/README.md`) |
+| Hiệu chuẩn lại ngưỡng / đo độ chính xác | `benchmarks/benchmark.py`, `benchmarks/fit_calibration.py`, `benchmarks/benchmark_plagiarism.py` (xem `benchmarks/README.md`) |
+| Preset độ nhạy / ngưỡng mặc định | `_SENSITIVITY_PRESETS` trong `src/pdf_auditor/models.py` + `--sensitivity` trong `cli.py` |
 
 ## 3. Quy trình gửi Pull Request
 

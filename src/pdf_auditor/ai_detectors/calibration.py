@@ -20,18 +20,21 @@ def fastdetect_score_to_prob(score: float, midpoint: float = 1.45, slope: float 
     return round(100.0 / (1.0 + math.exp(x)), 1)
 
 
-def _shrink_to_neutral(prob: float, effective_words: Optional[int]) -> float:
+def _shrink_to_neutral(prob: float, effective_words: Optional[int], k: float = 40.0) -> float:
     """Kéo xác suất neural về 50% khi văn ngắn (phân phối điểm rộng, dễ dương tính giả).
 
     Nghiên cứu hiệu chuẩn theo độ dài cho thấy ngưỡng đặt trên văn dài gây
     FPR tăng mạnh ở văn ngắn; shrinkage là cách hiệu chuẩn mềm tương đương.
-    Văn bản có 0 từ hiệu dụng (toàn bộ bị che) không mang bằng chứng -> trả 50%.
+    `k` càng lớn thì kéo về trung tính càng mạnh (mặc định 40, có thể fit bằng
+    `benchmarks/fit_calibration.py`). Văn bản có 0 từ hiệu dụng (toàn bộ bị che)
+    không mang bằng chứng -> trả 50%.
     """
     if effective_words is None or effective_words >= 300:
         return prob
     if effective_words <= 0:
         return 50.0
-    factor = effective_words / (effective_words + 40.0)
+    k = max(1e-6, float(k))
+    factor = effective_words / (effective_words + k)
     return round(50.0 + (prob - 50.0) * factor, 1)
 
 
@@ -108,6 +111,7 @@ def compute_ensemble_metrics(
     stylo_prob: Optional[float],
     config: AuditConfig,
     effective_words: Optional[int] = None,
+    shrink_k: Optional[float] = None,
 ) -> Tuple[Optional[float], Optional[float], float, int, int, str]:
     """
     Tổng hợp xác suất AI từ 3 lớp độc lập theo trọng số:
@@ -120,10 +124,12 @@ def compute_ensemble_metrics(
       - medium (Vàng): ensemble >= 55% HOẶC ít nhất 1 lớp neural báo động mạnh
       - low    (An toàn)
     """
+    k = config.shrinkage_k if shrink_k is None else shrink_k
     bino_prob = (
         _shrink_to_neutral(
             binoculars_score_to_prob(bino_raw, config.bino_midpoint, config.bino_slope),
             effective_words,
+            k,
         )
         if bino_raw is not None
         else None
@@ -132,6 +138,7 @@ def compute_ensemble_metrics(
         _shrink_to_neutral(
             fastdetect_score_to_prob(fastdetect_raw, config.fastdetect_midpoint, config.fastdetect_slope),
             effective_words,
+            k,
         )
         if fastdetect_raw is not None
         else None

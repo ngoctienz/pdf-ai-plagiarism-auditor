@@ -3,7 +3,58 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
+
+
+# Giá trị mặc định của chế độ "balanced" — dùng làm mốc để preset chỉ ghi đè
+# các trường người dùng chưa tự đặt giá trị khác.
+_BALANCED_DEFAULTS: Dict[str, object] = {
+    "ai_high_threshold": 75.0,
+    "ai_medium_threshold": 55.0,
+    "bino_vote_prob": 60.0,
+    "bino_strong_prob": 80.0,
+    "fastdetect_vote_prob": 65.0,
+    "fastdetect_strong_prob": 80.0,
+    "stylometry_vote_prob": 70.0,
+    "stylometry_strong_prob": 90.0,
+    "shrinkage_k": 40.0,
+    "sentence_drilldown_min_prob": 55.0,
+    "allow_low_confidence_medium": False,
+}
+
+# Preset độ nhạy:
+# - strict   : ưu tiên độ chính xác (giảm dương tính giả, chấp nhận bỏ sót).
+# - balanced : mặc định hiện hành.
+# - screening: ưu tiên độ nhạy sàng lọc — hạ ngưỡng cảnh báo vàng (medium),
+#   giảm shrinkage văn ngắn, cho phép đoạn ngắn/độ tin cậy thấp chỉ lên mức vàng
+#   (không bao giờ lên đỏ); giữ nguyên ngưỡng đỏ để bảo vệ precision.
+_SENSITIVITY_PRESETS: Dict[str, Dict[str, object]] = {
+    "strict": {
+        "ai_high_threshold": 80.0,
+        "ai_medium_threshold": 62.0,
+        "shrinkage_k": 60.0,
+        "sentence_drilldown_min_prob": 55.0,
+        "allow_low_confidence_medium": False,
+    },
+    "balanced": dict(_BALANCED_DEFAULTS),
+    "screening": {
+        "ai_high_threshold": 75.0,
+        "ai_medium_threshold": 50.0,
+        "shrinkage_k": 25.0,
+        "sentence_drilldown_min_prob": 45.0,
+        "allow_low_confidence_medium": True,
+    },
+}
+
+
+def apply_sensitivity_preset(config: "AuditConfig") -> None:
+    """Áp preset độ nhạy lên các trường còn ở giá trị mặc định (không ghi đè tùy chỉnh)."""
+    preset = _SENSITIVITY_PRESETS.get(config.sensitivity)
+    if not preset or config.sensitivity == "balanced":
+        return
+    for name, value in preset.items():
+        if getattr(config, name) == _BALANCED_DEFAULTS[name]:
+            setattr(config, name, value)
 
 
 @dataclass
@@ -24,6 +75,17 @@ class AuditConfig:
     # OCR trang PDF dạng ảnh scan (cần cài Tesseract + gói ngôn ngữ `vie`/`eng`)
     enable_ocr: bool = False
 
+    # Chế độ độ nhạy: strict | balanced | screening (xem _SENSITIVITY_PRESETS)
+    sensitivity: str = "balanced"
+
+    # Hiệu chuẩn bổ sung (có thể fit bằng benchmarks/fit_calibration.py)
+    shrinkage_k: float = 40.0  # k trong factor = w / (w + k) khi kéo xác suất neural về 50%
+    fastdetect_window_agg: str = "mean"  # mean | p75 | max — gộp điểm các cửa sổ 128 token
+    sentence_drilldown_min_prob: float = 55.0  # ngưỡng nghi AI để soi cấp câu
+    allow_low_confidence_medium: bool = False  # đoạn tin cậy thấp chỉ được lên mức vàng
+    use_sentence_signal: bool = False  # tín hiệu cấp câu thử nghiệm để nâng mức vàng
+    sentence_signal_weight: float = 0.3
+
     # Tầng 4C — Quét nguồn Internet (mặc định TẮT vì câu trích từ tài liệu
     # sẽ được gửi tới DuckDuckGo/Wikipedia; chỉ bật khi người dùng đồng ý)
     enable_web_check: bool = False
@@ -43,8 +105,9 @@ class AuditConfig:
     fastdetect_vote_prob: float = 65.0
     fastdetect_strong_prob: float = 80.0
 
-    # Ngưỡng Lớp 3 (Stylometry tiếng Việt)
-    stylometry_vote_prob: float = 65.0
+    # Ngưỡng Lớp 3 (Stylometry tiếng Việt) — hiệu chuẩn lại trên mẫu ICCIES lớn:
+    # ngưỡng 70 cho TPR ~77,7% / FPR ~5,8% cấp lớp (trước đây 65: 61,6% / 2,4%)
+    stylometry_vote_prob: float = 70.0
     stylometry_strong_prob: float = 90.0
 
     # Ngưỡng tổng hợp Ensemble AI
@@ -68,6 +131,9 @@ class AuditConfig:
 
     def __post_init__(self) -> None:
         """Kiểm tra tính hợp lệ của cấu hình, báo lỗi rõ thay vì chạy sai lặng lẽ."""
+        if self.sensitivity not in _SENSITIVITY_PRESETS:
+            raise ValueError("sensitivity phải là 'strict', 'balanced' hoặc 'screening'.")
+        apply_sensitivity_preset(self)
         if not self.pdf_path:
             raise ValueError("pdf_path không được để trống.")
         if self.min_words <= 0:
@@ -96,6 +162,14 @@ class AuditConfig:
             raise ValueError("fastdetect_window_tokens/max_tokens phải > 0.")
         if self.max_para_chars <= 0 or self.plagiarism_min_span_chars <= 0:
             raise ValueError("max_para_chars và plagiarism_min_span_chars phải > 0.")
+        if self.shrinkage_k <= 0:
+            raise ValueError("shrinkage_k phải > 0.")
+        if self.fastdetect_window_agg not in ("mean", "p75", "max"):
+            raise ValueError("fastdetect_window_agg phải là 'mean', 'p75' hoặc 'max'.")
+        if not 0.0 <= self.sentence_drilldown_min_prob <= 100.0:
+            raise ValueError("sentence_drilldown_min_prob phải nằm trong [0, 100].")
+        if not 0.0 <= self.sentence_signal_weight <= 1.0:
+            raise ValueError("sentence_signal_weight phải nằm trong [0, 1].")
 
 
 @dataclass
@@ -166,6 +240,10 @@ class ParagraphResult:
     matched_cliches: List[str] = field(default_factory=list)
     edit_suggestions: List[str] = field(default_factory=list)
     flagged_sentences: List[SentenceScore] = field(default_factory=list)
+    # Thống kê điểm cấp câu (chỉ có khi bật soi cấp câu cho đoạn nghi AI)
+    sentence_ai_mean: Optional[float] = None
+    sentence_ai_max: Optional[float] = None
+    sentence_ai_ratio_high: Optional[float] = None
 
     # Tổng hợp Ensemble (45% Bino + 40% Fast-DetectGPT + 15% Stylometry)
     ensemble_ai_prob: float = 0.0

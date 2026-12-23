@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Benchmark độ chính xác phát hiện văn bản AI tiếng Việt.
 
-Đo AUROC, FPR/TPR theo ngưỡng, ECE/Brier và chọn ngưỡng theo FPR mục tiêu
+Đo AUROC, PR-AUC, khoảng tin cậy 95% bootstrap, FPR/TPR theo ngưỡng,
+ECE/Brier, lát cắt theo độ dài/miền, và chọn ngưỡng theo FPR mục tiêu
 trên tập hiệu chuẩn riêng rồi đánh giá trên tập kiểm tra (không chọn ngưỡng
 trên chính tập báo cáo).
 
@@ -24,6 +25,8 @@ import json
 import math
 import random
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -87,14 +90,38 @@ def fetch_iccsies_sample(per_offset: int = 10, offset_shift: int = 2000) -> List
             }
         )
         url = "https://datasets-server.huggingface.co/rows?" + q
-        with urllib.request.urlopen(url, timeout=120) as resp:
-            data = json.load(resp)
+        data = _fetch_json_with_retry(url)
         for item in data.get("rows", []):
             row = _normalize_row(item["row"])
             row["domain"] = "news-iccsies2025"
             rows.append(row)
         print(f"offset {offset}: {len(rows)} mẫu", file=sys.stderr)
+        time.sleep(1.0)  # tránh bị giới hạn tần suất của datasets-server
     return rows
+
+
+def _fetch_json_with_retry(url: str, timeout: int = 120, retries: int = 8) -> Dict[str, object]:
+    """Gọi datasets-server có backoff khi gặp 429/5xx để benchmark không đứt giữa chừng."""
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code not in (429, 500, 502, 503, 504):
+                raise
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            try:
+                delay = float(retry_after) if retry_after else 0.0
+            except ValueError:
+                delay = 0.0
+            time.sleep(max(delay, min(60.0, 2.0 ** attempt)))
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_err = exc
+            time.sleep(min(60.0, 2.0 ** attempt))
+    assert last_err is not None
+    raise last_err
 
 
 def _fit_sigmoid_1d(
@@ -344,14 +371,129 @@ def score_rows(
 
 
 def auroc(labels: List[int], scores: List[float]) -> float:
-    pos = [s for l, s in zip(labels, scores) if l == 1]
-    neg = [s for l, s in zip(labels, scores) if l == 0]
-    if not pos or not neg:
+    """AUROC xử lý ties bằng thứ hạng trung bình, O(n log n) (khớp bản đếm cặp O(n²))."""
+    n = len(labels)
+    if n == 0:
         return float("nan")
-    wins = sum(1 for a in pos for b in neg if a > b) + 0.5 * sum(
-        1 for a in pos for b in neg if a == b
-    )
-    return wins / (len(pos) * len(neg))
+    n_pos = sum(1 for l in labels if l == 1)
+    n_neg = sum(1 for l in labels if l == 0)
+    if n_pos == 0 or n_neg == 0:
+        return float("nan")
+    pairs = sorted(zip(scores, labels), key=lambda t: t[0])
+    rank_sum = 0.0
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and pairs[j + 1][0] == pairs[i][0]:
+            j += 1
+        avg_rank = (i + 1 + j + 1) / 2.0
+        for k in range(i, j + 1):
+            if pairs[k][1] == 1:
+                rank_sum += avg_rank
+        i = j + 1
+    return (rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
+
+
+def average_precision(labels: List[int], scores: List[float]) -> float:
+    """PR-AUC (average precision) xử lý ties theo nhóm ngưỡng."""
+    n_pos = sum(1 for l in labels if l == 1)
+    if n_pos == 0:
+        return float("nan")
+    order = sorted(zip(scores, labels), key=lambda t: -t[0])
+    tp, fp = 0, 0
+    ap = 0.0
+    prev_recall = 0.0
+    i = 0
+    n = len(order)
+    while i < n:
+        thr = order[i][0]
+        while i < n and order[i][0] == thr:
+            if order[i][1] == 1:
+                tp += 1
+            else:
+                fp += 1
+            i += 1
+        recall = tp / n_pos
+        precision = tp / (tp + fp) if (tp + fp) else 0.0
+        ap += (recall - prev_recall) * precision
+        prev_recall = recall
+    return ap
+
+
+def _percentile(values: List[float], pct: float) -> float:
+    if not values:
+        return float("nan")
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    pos = (len(ordered) - 1) * pct / 100.0
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return ordered[lo]
+    frac = pos - lo
+    return ordered[lo] * (1.0 - frac) + ordered[hi] * frac
+
+
+def bootstrap_ci(
+    labels: List[int],
+    scores: List[float],
+    n_boot: int = 300,
+    seed: int = 42,
+) -> Dict[str, object]:
+    """Khoảng tin cậy 95% percentile bootstrap cho AUROC và PR-AUC."""
+    if n_boot <= 0 or len(labels) < 6:
+        return {}
+    rng = random.Random(seed)
+    n = len(labels)
+    aucs: List[float] = []
+    aps: List[float] = []
+    for _ in range(n_boot):
+        idx = [rng.randrange(n) for _ in range(n)]
+        ls = [labels[i] for i in idx]
+        if len(set(ls)) < 2:
+            continue
+        ss = [scores[i] for i in idx]
+        aucs.append(auroc(ls, ss))
+        aps.append(average_precision(ls, ss))
+    if not aucs:
+        return {}
+    return {
+        "n_boot": len(aucs),
+        "auroc_ci95": [round(_percentile(aucs, 2.5), 4), round(_percentile(aucs, 97.5), 4)],
+        "pr_auc_ci95": [round(_percentile(aps, 2.5), 4), round(_percentile(aps, 97.5), 4)],
+    }
+
+
+def bootstrap_metric_ci(
+    labels: List[int],
+    scores: List[float],
+    threshold: float,
+    n_boot: int = 300,
+    seed: int = 42,
+) -> Dict[str, object]:
+    """Khoảng tin cậy 95% cho TPR/FPR tại một ngưỡng cố định."""
+    if n_boot <= 0 or len(labels) < 6:
+        return {}
+    rng = random.Random(seed)
+    n = len(labels)
+    tprs: List[float] = []
+    fprs: List[float] = []
+    for _ in range(n_boot):
+        idx = [rng.randrange(n) for _ in range(n)]
+        ls = [labels[i] for i in idx]
+        if len(set(ls)) < 2:
+            continue
+        ss = [scores[i] for i in idx]
+        m = metrics_at(ls, ss, threshold)
+        tprs.append(m["tpr_recall"])
+        fprs.append(m["fpr"])
+    if not tprs:
+        return {}
+    return {
+        "tpr_ci95": [round(_percentile(tprs, 2.5), 4), round(_percentile(tprs, 97.5), 4)],
+        "fpr_ci95": [round(_percentile(fprs, 2.5), 4), round(_percentile(fprs, 97.5), 4)],
+    }
 
 
 def metrics_at(labels: List[int], scores: List[float], threshold: float) -> Dict[str, float]:
@@ -452,15 +594,75 @@ def _split_strategy(rows: List[Row]) -> str:
     return "grouped_by_split_group"
 
 
-def length_slices(rows: List[Row], labels: List[int], scores: List[float]) -> Dict[str, Dict[str, float]]:
-    out: Dict[str, Dict[str, float]] = {}
-    for name, lo, hi in [("<80 từ", 0, 80), ("80-160 từ", 80, 160), (">160 từ", 160, 10**9)]:
+LENGTH_BUCKETS: Tuple[Tuple[str, int, int], ...] = (
+    ("<120 từ", 0, 120),
+    ("120-250 từ", 120, 250),
+    (">250 từ", 250, 10**9),
+)
+
+
+def _slice_report(
+    labels: List[int],
+    scores: List[float],
+    thresholds: Dict[str, float],
+) -> Dict[str, object]:
+    n_human = labels.count(0)
+    n_ai = labels.count(1)
+    block: Dict[str, object] = {
+        "n": len(labels),
+        "n_human": n_human,
+        "n_ai": n_ai,
+        # Lát cắt quá ít mẫu ở một lớp thì AUROC/PR-AUC rất nhiễu — chỉ đọc tham khảo.
+        "reliable": bool(n_human >= 5 and n_ai >= 5),
+        "auroc": round(auroc(labels, scores), 4),
+        "pr_auc": round(average_precision(labels, scores), 4),
+    }
+    at_ops: Dict[str, Dict[str, float]] = {}
+    for name, thr in thresholds.items():
+        m = metrics_at(labels, scores, thr)
+        at_ops[name] = {
+            "threshold": thr,
+            "tpr_recall": round(m["tpr_recall"], 4),
+            "fpr": round(m["fpr"], 4),
+        }
+    block["at_ops"] = at_ops
+    return block
+
+
+def length_slices(
+    rows: List[Row],
+    labels: List[int],
+    scores: List[float],
+    thresholds: Dict[str, float] | None = None,
+) -> Dict[str, Dict[str, object]]:
+    out: Dict[str, Dict[str, object]] = {}
+    for name, lo, hi in LENGTH_BUCKETS:
         idx = [i for i, r in enumerate(rows) if lo <= len(str(r["text"]).split()) < hi]
         if idx and len({labels[i] for i in idx}) == 2:
-            out[name] = {
-                "n": len(idx),
-                "auroc": auroc([labels[i] for i in idx], [scores[i] for i in idx]),
-            }
+            out[name] = _slice_report(
+                [labels[i] for i in idx],
+                [scores[i] for i in idx],
+                thresholds or {},
+            )
+    return out
+
+
+def domain_slices(
+    rows: List[Row],
+    labels: List[int],
+    scores: List[float],
+    thresholds: Dict[str, float] | None = None,
+) -> Dict[str, Dict[str, object]]:
+    out: Dict[str, Dict[str, object]] = {}
+    domains = sorted({str(r.get("domain", "unknown")) for r in rows})
+    for dom in domains:
+        idx = [i for i, r in enumerate(rows) if str(r.get("domain", "unknown")) == dom]
+        if len(idx) >= 4 and len({labels[i] for i in idx}) == 2:
+            out[dom] = _slice_report(
+                [labels[i] for i in idx],
+                [scores[i] for i in idx],
+                thresholds or {},
+            )
     return out
 
 
@@ -474,6 +676,7 @@ def main() -> int:
         help="stylometry | binoculars | fastdetect | ensemble | column:<tên cột>",
     )
     ap.add_argument("--per-offset", type=int, default=10)
+    ap.add_argument("--offset-shift", type=int, default=2000, help="Offset bắt đầu lấy mẫu ICCIES (mặc định 2000 để tách khỏi mẫu hiệu chuẩn stylometry)")
     ap.add_argument("--out", default=None, help="Ghi kết quả tổng hợp JSON vào file này")
     ap.add_argument(
         "--dump-scores",
@@ -485,10 +688,17 @@ def main() -> int:
         action="store_true",
         help="Cho phép chạy --scorer ensemble khi thiếu 1 trong 2 lớp neural (sẽ in cảnh báo)",
     )
+    ap.add_argument(
+        "--bootstrap",
+        type=int,
+        default=300,
+        help="Số lần bootstrap cho khoảng tin cậy 95%% (0 = tắt)",
+    )
+    ap.add_argument("--seed", type=int, default=42, help="Seed cố định cho split & bootstrap")
     args = ap.parse_args()
 
     if args.source == "iccsies":
-        rows = fetch_iccsies_sample(per_offset=args.per_offset)
+        rows = fetch_iccsies_sample(per_offset=args.per_offset, offset_shift=args.offset_shift)
     elif args.data:
         rows = load_rows(args.data)
     else:
@@ -498,7 +708,7 @@ def main() -> int:
     scores, records, missing_layers = score_rows(
         rows, args.scorer, allow_partial_ensemble=args.allow_partial_ensemble
     )
-    calib_idx, test_idx = stratified_split(rows, scores)
+    calib_idx, test_idx = stratified_split(rows, scores, seed=args.seed)
     split_strategy = _split_strategy(rows)
     if split_strategy != "grouped_by_split_group":
         print(
@@ -518,11 +728,15 @@ def main() -> int:
         "n": len(rows),
         "n_human": labels.count(0),
         "n_ai": labels.count(1),
+        "n_calib": len(calib_idx),
+        "n_test": len(test_idx),
         "split_strategy": split_strategy,
         "auroc_all": round(auroc(labels, scores), 4),
         "auroc_test": round(auroc(test_labels, test_scores), 4),
+        "pr_auc_all": round(average_precision(labels, scores), 4),
+        "pr_auc_test": round(average_precision(test_labels, test_scores), 4),
         "calibration_test": {k: round(v, 4) for k, v in calibration_metrics(test_labels, test_scores).items()},
-        "length_slices": length_slices(rows, labels, scores),
+        "bootstrap_test": bootstrap_ci(test_labels, test_scores, n_boot=args.bootstrap, seed=args.seed),
         "operating_points": {},
     }
 
@@ -540,17 +754,24 @@ def main() -> int:
         if fitted:
             result["suggested_fastdetect_calibration"] = fitted
 
+    op_thresholds: Dict[str, float] = {}
     for target in (0.01, 0.05, 0.10):
         thr = threshold_for_fpr(calib_labels, calib_scores, target)
+        op_name = f"calibration_fpr_target={target:.0%}"
+        op_thresholds[op_name] = thr
         m = metrics_at(test_labels, test_scores, thr)
-        result["operating_points"][f"calibration_fpr_target={target:.0%}"] = {  # type: ignore[index]
-            k: round(v, 4) for k, v in m.items()
-        }
+        entry: Dict[str, object] = {k: round(v, 4) for k, v in m.items()}
+        entry.update(bootstrap_metric_ci(test_labels, test_scores, thr, n_boot=args.bootstrap, seed=args.seed))
+        result["operating_points"][op_name] = entry  # type: ignore[index]
     for thr in (50.0, 65.0, 75.0):
         m = metrics_at(test_labels, test_scores, thr)
         result["operating_points"][f"threshold={thr:.0f}"] = {  # type: ignore[index]
             k: round(v, 4) for k, v in m.items()
         }
+
+    # Lát cắt độ dài & miền: AUROC/PR-AUC riêng + TPR/FPR tại các ngưỡng vận hành toàn cục.
+    result["length_slices"] = length_slices(rows, labels, scores, op_thresholds)
+    result["domain_slices"] = domain_slices(rows, labels, scores, op_thresholds)
 
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.out:

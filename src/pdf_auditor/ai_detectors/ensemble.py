@@ -57,6 +57,37 @@ def _weighted_avg(vals: List[Tuple[Optional[float], int]], digits: int = 1) -> O
     return round(sum(v * w for v, w in valid) / max(1, sum(w for _, w in valid)), digits)
 
 
+def _finalize_level(level: str, confidence: str, config: AuditConfig) -> str:
+    """Hạ mức cảnh báo theo độ tin cậy của đoạn.
+
+    - Đoạn tin cậy thấp mặc định -> 'insufficient' (không đủ căn cứ).
+    - Ở chế độ `screening` (allow_low_confidence_medium=True): đoạn tin cậy thấp
+      được phép lên mức vàng (medium) để không bỏ sót, nhưng KHÔNG BAO GIỜ lên đỏ.
+    """
+    if confidence != "low":
+        return level
+    if config.allow_low_confidence_medium and level in ("medium", "high"):
+        return "medium"
+    return "insufficient"
+
+
+def _apply_sentence_signal(para: ParagraphResult, config: AuditConfig) -> None:
+    """Tín hiệu cấp câu thử nghiệm (tắt mặc định): trộn nhẹ xác suất ensemble với
+    trung bình câu, và cho phép nâng đoạn từ 'low' lên 'medium' khi đa số câu đã
+    được chấm là nghi AI mạnh (bắt đoạn trộn người + AI). Không bao giờ nâng lên đỏ.
+    """
+    if not config.use_sentence_signal or para.sentence_ai_mean is None:
+        return
+    if para.ai_level != "low":
+        return
+    w_s = max(0.0, min(1.0, config.sentence_signal_weight))
+    para.ensemble_ai_prob = round((1.0 - w_s) * para.ensemble_ai_prob + w_s * para.sentence_ai_mean, 1)
+    if para.ensemble_ai_prob >= config.ai_medium_threshold or (
+        (para.sentence_ai_max or 0.0) >= 75.0 and (para.sentence_ai_ratio_high or 0.0) >= 0.5
+    ):
+        para.ai_level = "medium"
+
+
 def _weighted_prob(vals: List[Tuple[Optional[float], float]], digits: int = 1) -> Optional[float]:
     """Trung bình có trọng số của các xác suất đã hiệu chuẩn; bỏ qua giá trị None."""
     valid = [(v, w) for v, w in vals if v is not None and w > 0]
@@ -248,8 +279,8 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
             if para.active_models < 3 and (para.bino_ai_prob is None or para.fastdetect_ai_prob is None):
                 para.confidence = "low"
                 para.confidence_reasons.append("Chưa đủ hai lớp neural; kết quả AI chỉ mang tính tham khảo")
-            if para.confidence == "low":
-                para.ai_level = "insufficient"
+            _apply_sentence_signal(para, config)
+            para.ai_level = _finalize_level(para.ai_level, para.confidence, config)
             para.edit_suggestions = build_edit_suggestions(para)
 
         p.bino_raw_score = _weighted_avg([(pa.bino_raw_score, pa.effective_word_count) for pa in p.paragraphs], 4)
@@ -284,8 +315,7 @@ def run_ai_detectors(pages: List[PageResult], config: AuditConfig) -> Tuple[List
             "low" if confidences and all(c == "low" for c in confidences)
             else "high" if "high" in confidences else "medium"
         )
-        if p.confidence == "low":
-            p.ai_level = "insufficient"
+        p.ai_level = _finalize_level(p.ai_level, p.confidence, config)
         if any(
             pa.effective_word_count > 0
             and (pa.bino_ai_prob is None or pa.fastdetect_ai_prob is None)

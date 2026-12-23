@@ -6,8 +6,20 @@ Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây 
 
 ### Added
 - OCR tùy chọn (`--ocr`, `AuditConfig.enable_ocr`, `extractor.py`, notebook Colab): dùng Tesseract `vie+eng` qua PyMuPDF cho trang PDF dạng ảnh scan không có lớp văn bản; thiếu Tesseract sẽ cảnh báo một lần và bỏ qua trang thay vì lỗi.
+- Preset độ nhạy `AuditConfig.sensitivity` (`strict` | `balanced` | `screening`) và cờ CLI `--sensitivity`: `screening` hạ ngưỡng cảnh báo vàng (`ai_medium_threshold=50`), giảm shrinkage văn ngắn (`shrinkage_k=25`), soi cấp câu từ 45% và cho phép đoạn tin cậy thấp chỉ lên mức vàng (không bao giờ lên đỏ); `strict` nâng ngưỡng đỏ/vàng để giảm dương tính giả. Giá trị tùy chỉnh tường minh luôn được ưu tiên.
+- Hiệu chuẩn bổ sung trong `AuditConfig`: `shrinkage_k` (fit bằng script), `fastdetect_window_agg` (`mean` | `p75` | `max`, hàm thuần Python `aggregate_window_scores`) và cờ CLI `--window-agg`.
+- Thống kê cấp câu (`sentence_ai_mean`, `sentence_ai_max`, `sentence_ai_ratio_high`) được ghi vào JSON report; ngưỡng soi câu cấu hình `sentence_drilldown_min_prob` (`--drilldown-min-prob`); tín hiệu cấp câu thử nghiệm `use_sentence_signal` (`--sentence-signal`, mặc định tắt) chỉ nâng đoạn trộn người+AI lên mức vàng.
+- `benchmarks/benchmark.py`: thêm PR-AUC (`average_precision`), khoảng tin cậy 95% bootstrap (`--bootstrap`, `--seed`), AUROC O(n log n) xử lý ties, lát cắt độ dài 3 bucket (`<120`, `120-250`, `>250` từ) và lát cắt theo miền, cờ `reliable` cho lát cắt quá ít mẫu một lớp, TPR/FPR theo lát cắt tại ngưỡng vận hành toàn cục, và retry/backoff khi datasets-server trả 429.
+- `benchmarks/fit_calibration.py`: fit midpoint/slope từng lớp neural (Platt scaling), lưới `shrinkage_k`, trọng số Ensemble trên simplex (logistic loss trong không gian xác suất) trên tập phát triển, đánh giá một lần trên holdout so với pipeline mặc định, in `drop_in_snippet`.
+- `benchmarks/benchmark_plagiarism.py` + `benchmarks/plagiarism_seed_pairs.jsonl`: đo riêng từng tín hiệu đạo văn (Winnowing 4A, TF-IDF, BGE-M3 nếu có, hybrid, snippet web), AUROC/PR-AUC/operating point, tách verbatim vs paraphrase, gợi ý ngưỡng theo FPR.
+- `benchmarks/domain_dataset_template.jsonl`: mẫu thu thập tập nhãn miền luận văn/báo cáo (gồm loại AI đã được người chỉnh sửa, `split_group` chống rò rỉ, `ai_model`).
 
 ### Changed
+- **Stylometry huấn luyện lại với 13 đặc trưng** (thêm từ chức năng, đa dạng từ mở đầu câu, tỷ lệ câu mở đầu bằng từ nối, câu dài/ngắn, dấu phẩy/câu, độ dài từ trung bình) trên ~3.000 bài/lớp ICCIES-2025; từ ~220 từ trở lên dùng hoàn toàn logistic (bỏ trộn heuristic). Trên mẫu 500 bài tách riêng: AUROC test 0,9106 → **0,9486**, PR-AUC 0,9472, ECE 0,0903 → **0,0297**, TPR tại ngưỡng 75: 43,2% → 78,4% (FPR 5,6%); trên mẫu kiểm chứng 2.000 bài: AUROC 0,9393, ECE 0,031. Ngưỡng vote mặc định của lớp nâng 65 → **70**.
+- `run_ai_detectors`: hạ mức cảnh báo theo độ tin cậy đi qua helper `_finalize_level`; đoạn tin cậy thấp mặc định vẫn `insufficient`, ở `screening` được lên tối đa mức vàng. Thêm `--use-sentence-signal` qua `--sentence-signal` (mặc định tắt).
+- `benchmarks/train_stylometry.py`: script huấn luyện lại hệ số logistic từ JSONL/CSV hoặc mẫu ICCIES, in `_LOGI_MU/_LOGI_SD/_LOGI_W/_LOGI_B`, báo AUROC/PR-AUC/ECE và operating point.
+- Tài liệu: README, `benchmarks/README.md`, `CONTRIBUTING.md` cập nhật preset độ nhạy, quy trình fit hiệu chuẩn, benchmark đạo văn và mẫu dữ liệu miền đích.
+- `benchmarks/results_iccsies_stylometry.json` được sinh lại với PR-AUC, bootstrap CI, lát cắt mới (số liệu AUROC không đổi).
 - Đồng bộ thuật ngữ toàn dự án: **Lớp 1–3** cho phát hiện AI, **Tầng 4A–4C** cho đạo văn; thống nhất mô tả CLI (`--ref-dir` hỗ trợ `.pdf`/`.docx`/`.txt`), `requirements.txt` khớp extras `[full]`, notebook Colab còn 3 ô và tài liệu README/CONTRIBUTING không còn tham chiếu giao diện Web.
 - Tầng 4C (web) chọn tối đa 3 câu đặc trưng/trang và xoay vòng giữa các trang (thay vì 1 câu/trang) trong giới hạn `--web-max-queries`, tăng recall mà không tăng số truy vấn.
 - Tầng 4B vẫn ghi nhận tín hiệu Paraphrase trên đoạn đã bị gắn cờ nguyên văn (4A) thay vì bỏ qua toàn bộ đoạn.

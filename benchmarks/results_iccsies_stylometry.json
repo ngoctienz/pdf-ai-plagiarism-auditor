@@ -1,70 +1,184 @@
 {
   "scorer": "stylometry",
+  "partial_ensemble": false,
+  "missing_neural_layers": [],
   "n": 500,
   "n_human": 250,
   "n_ai": 250,
-  "auroc_all": 0.9065,
-  "auroc_test": 0.9106,
+  "n_calib": 250,
+  "n_test": 250,
+  "split_strategy": "random_stratified_no_group_metadata",
+  "auroc_all": 0.943,
+  "auroc_test": 0.9486,
+  "pr_auc_all": 0.9491,
+  "pr_auc_test": 0.9472,
   "calibration_test": {
-    "brier": 0.1293,
-    "ece": 0.0903
+    "brier": 0.0867,
+    "ece": 0.0297
   },
-  "length_slices": {
-    ">160 từ": {
-      "n": 500,
-      "auroc": 0.90652
-    }
+  "bootstrap_test": {
+    "n_boot": 300,
+    "auroc_ci95": [
+      0.9163,
+      0.975
+    ],
+    "pr_auc_ci95": [
+      0.8993,
+      0.9771
+    ]
   },
   "operating_points": {
-    "fpr<=1%": {
-      "threshold": 71.5,
-      "accuracy": 0.752,
-      "tpr_recall": 0.52,
-      "fpr": 0.016,
-      "precision": 0.9701,
-      "f1": 0.6771
-    },
-    "fpr<=5%": {
-      "threshold": 54.7,
-      "accuracy": 0.824,
+    "calibration_fpr_target=1%": {
+      "threshold": 82.1,
+      "accuracy": 0.848,
       "tpr_recall": 0.728,
-      "fpr": 0.08,
-      "precision": 0.901,
-      "f1": 0.8053
+      "fpr": 0.032,
+      "precision": 0.9579,
+      "f1": 0.8273,
+      "tpr_ci95": [
+        0.656,
+        0.8033
+      ],
+      "fpr_ci95": [
+        0.0078,
+        0.0635
+      ]
     },
-    "fpr<=10%": {
-      "threshold": 49.3,
-      "accuracy": 0.828,
+    "calibration_fpr_target=5%": {
+      "threshold": 70.9,
+      "accuracy": 0.868,
       "tpr_recall": 0.8,
-      "fpr": 0.144,
-      "precision": 0.8475,
-      "f1": 0.823
+      "fpr": 0.064,
+      "precision": 0.9259,
+      "f1": 0.8584,
+      "tpr_ci95": [
+        0.7398,
+        0.8651
+      ],
+      "fpr_ci95": [
+        0.023,
+        0.1058
+      ]
+    },
+    "calibration_fpr_target=10%": {
+      "threshold": 61.5,
+      "accuracy": 0.88,
+      "tpr_recall": 0.856,
+      "fpr": 0.096,
+      "precision": 0.8992,
+      "f1": 0.877,
+      "tpr_ci95": [
+        0.7978,
+        0.9143
+      ],
+      "fpr_ci95": [
+        0.0504,
+        0.15
+      ]
     },
     "threshold=50": {
       "threshold": 50.0,
-      "accuracy": 0.828,
-      "tpr_recall": 0.8,
-      "fpr": 0.144,
-      "precision": 0.8475,
-      "f1": 0.823
+      "accuracy": 0.884,
+      "tpr_recall": 0.904,
+      "fpr": 0.136,
+      "precision": 0.8692,
+      "f1": 0.8863
     },
     "threshold=65": {
       "threshold": 65.0,
-      "accuracy": 0.796,
-      "tpr_recall": 0.616,
-      "fpr": 0.024,
-      "precision": 0.9625,
-      "f1": 0.7512
+      "accuracy": 0.884,
+      "tpr_recall": 0.84,
+      "fpr": 0.072,
+      "precision": 0.9211,
+      "f1": 0.8787
     },
     "threshold=75": {
       "threshold": 75.0,
-      "accuracy": 0.708,
-      "tpr_recall": 0.432,
-      "fpr": 0.016,
-      "precision": 0.9643,
-      "f1": 0.5967
+      "accuracy": 0.864,
+      "tpr_recall": 0.784,
+      "fpr": 0.056,
+      "precision": 0.9333,
+      "f1": 0.8522
     }
   },
-  "dataset": "ICCIES-2025-DetectAI/vietnamese_news_human_ai (CC BY 4.0), stratified sample offsets 2000..198000 step 4000, 10/offset; disjoint from stylometry calibration sample (offsets multiple of 4000)",
-  "note": "Stylometry layer only, news domain, 200-400 word articles. Not whole-system accuracy; not transferable to theses without re-benchmarking."
+  "length_slices": {
+    "120-250 từ": {
+      "n": 78,
+      "n_human": 77,
+      "n_ai": 1,
+      "reliable": false,
+      "auroc": 0.1169,
+      "pr_auc": 0.0145,
+      "at_ops": {
+        "calibration_fpr_target=1%": {
+          "threshold": 82.1,
+          "tpr_recall": 0.0,
+          "fpr": 0.013
+        },
+        "calibration_fpr_target=5%": {
+          "threshold": 70.9,
+          "tpr_recall": 0.0,
+          "fpr": 0.039
+        },
+        "calibration_fpr_target=10%": {
+          "threshold": 61.5,
+          "tpr_recall": 0.0,
+          "fpr": 0.0519
+        }
+      }
+    },
+    ">250 từ": {
+      "n": 422,
+      "n_human": 173,
+      "n_ai": 249,
+      "reliable": true,
+      "auroc": 0.9409,
+      "pr_auc": 0.9595,
+      "at_ops": {
+        "calibration_fpr_target=1%": {
+          "threshold": 82.1,
+          "tpr_recall": 0.7269,
+          "fpr": 0.0231
+        },
+        "calibration_fpr_target=5%": {
+          "threshold": 70.9,
+          "tpr_recall": 0.7831,
+          "fpr": 0.0636
+        },
+        "calibration_fpr_target=10%": {
+          "threshold": 61.5,
+          "tpr_recall": 0.8394,
+          "fpr": 0.1156
+        }
+      }
+    }
+  },
+  "domain_slices": {
+    "news-iccsies2025": {
+      "n": 500,
+      "n_human": 250,
+      "n_ai": 250,
+      "reliable": true,
+      "auroc": 0.943,
+      "pr_auc": 0.9491,
+      "at_ops": {
+        "calibration_fpr_target=1%": {
+          "threshold": 82.1,
+          "tpr_recall": 0.724,
+          "fpr": 0.02
+        },
+        "calibration_fpr_target=5%": {
+          "threshold": 70.9,
+          "tpr_recall": 0.78,
+          "fpr": 0.056
+        },
+        "calibration_fpr_target=10%": {
+          "threshold": 61.5,
+          "tpr_recall": 0.836,
+          "fpr": 0.096
+        }
+      }
+    }
+  },
+  "note": "Stylometry layer (heuristic + 13-feature logistic retrained on ICCIES-2025 large sample), news domain, 200-400 word articles, sample disjoint from training. Not whole-system accuracy; not transferable to theses without re-benchmarking."
 }
