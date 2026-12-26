@@ -137,7 +137,9 @@ def generate_annotated_pdf(
                     )
                     lines = [
                         f"[KIỂM TRA AI — {'MỨC CAO' if para.ai_level == 'high' else 'MỨC TRUNG BÌNH'}]",
-                        f"• Tổng hợp: {para.ensemble_ai_prob:.1f}% ({para.model_votes}/{para.active_models} lớp)",
+                        f"• Tổng hợp: {para.ensemble_ai_prob:.1f}% ({para.model_votes}/{para.active_models} nguồn tín hiệu nghi AI"
+                        + (f"; chấm theo đoạn + khối {para.context_word_count} từ" if para.context_word_count else "")
+                        + ")",
                         (
                             f"• Binoculars: {para.bino_raw_score} (~{para.bino_ai_prob}%) | "
                             f"Fast-DetectGPT: {para.fastdetect_raw_score} (~{para.fastdetect_ai_prob}%) | "

@@ -2,36 +2,44 @@
 
 Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [3.3.0] - 2026-12-26
+
+Đại tu cách chấm AI và xác minh đạo văn dựa trên số đo có nhãn (2.890 đoạn cho AI, 10.609 cặp cho đạo văn). Số liệu đầy đủ: README › Độ chính xác & benchmark.
 
 ### Changed
-- **Tăng độ nhạy check AI ở mặc định `balanced`** (phản hồi thực tế: check AI bỏ sót nhiều, phạm vi kết luận quá hẹp): ngưỡng vàng 55 → 50, `shrinkage_k` 40 → 25, soi cấp câu từ 45%, đoạn tin cậy thấp được lên tối đa vàng (không bao giờ đỏ) ngay ở `balanced`; cổng độ tin cậy thấp hạ 60 → 40 từ hiệu dụng; tín hiệu cấp câu và gộp cửa sổ Fast-DetectGPT `p75` (chống pha loãng đoạn trộn) bật mặc định. Preset `screening` nhạy hơn nữa (vàng từ 45, `shrinkage_k=15`, soi câu từ 40%); `strict` giữ nguyên thận trọng. Ngưỡng đỏ 75 và yêu cầu 2/3 lớp đồng thuận không đổi để bảo vệ precision. Notebook Colab thêm tham số chọn độ nhạy.
+- **Chấm AI bằng mô hình tổng hợp trên đoạn + khối ngữ cảnh.** Mỗi đoạn được chấm trong khối 110–280 từ gồm các đoạn kề; một lượt forward của cặp model `Qwen2.5-1.5B` (base + Instruct) cho đồng thời Binoculars, tỉ lệ log-likelihood base/instruct và Fast-DetectGPT trên cả hai model, cộng điểm Fast-DetectGPT của `SeaLLMs-v3-1.5B` và stylometry; hồi quy logistic trên các tín hiệu đã chuẩn hóa (`ai_detectors/scorer.py`, hệ số trong `ai_detectors/coefficients.py` khớp bằng `benchmarks/fit_ai_model.py`). Trên cùng tập tin tức: văn AI bắt đỏ 25% → 74%, văn người bị gắn cờ 9,5% → 1,3%; văn AI viết mới (Qwen, Phi-4) bắt 98–100%. Văn người được AI viết lại vẫn là lớp khó (53–69%).
+- **Đánh giá AI toàn tài liệu** (`ai_verdict`, `ai_verdict_text`, `high_ai_word_pct`, `flagged_ai_word_pct`) theo tỉ lệ số từ nằm trong đoạn bị gắn cờ; thẻ KPI của báo cáo HTML hiển thị đánh giá này thay cho điểm trung bình.
+- **Ngưỡng preset dựng lại trên xác suất của mô hình tổng hợp:** `strict` 92/70, `balanced` 85/60, `screening` 80/45 (đỏ/vàng); soi cấp câu từ 70/55/45%.
+- **Đạo văn ngữ nghĩa (Tầng 4B) sàng lọc rồi xác minh** (`plagiarism/verification.py`): ứng viên có cosine bge-m3 ≥ 0,65 được đối chiếu cấp câu và cụm từ; ghi nhận khi cosine ≥ 0,85 hoặc khi ≥ 50% câu khớp nguồn với tương đồng trung bình ≥ 0,74, kèm nhãn bằng chứng. Bắt 97–99% bản AI viết lại nguồn (trước 86–97%) và cả bản dịch sang tiếng Anh.
+- **Tầng 4C (web) xác minh ngữ nghĩa trang nguồn** (`web_semantic_verify`): tải trang về và đối chiếu cả bản viết lại nguồn web, không chỉ chuỗi trùng.
+- Báo cáo HTML/JSON minh bạch lớp neural nào đã chạy, model phụ có tải được không, hiệu chuẩn và phạm vi đối chiếu đạo văn; JSON thêm `scorer_pattern`, `context_word_count`.
+- Preset độ nhạy `AuditConfig.sensitivity` (`strict` | `balanced` | `screening`) và cờ CLI `--sensitivity`; giá trị tùy chỉnh tường minh (`--ai-high`, `--ai-medium`, `--drilldown-min-prob`) luôn được ưu tiên.
+- Thống kê cấp câu (`sentence_ai_mean`, `sentence_ai_max`, `sentence_ai_ratio_high`) được ghi vào JSON report; ngưỡng soi câu cấu hình `sentence_drilldown_min_prob` (`--drilldown-min-prob`).
+- **Stylometry huấn luyện lại với 13 đặc trưng** (thêm từ chức năng, đa dạng từ mở đầu câu, tỷ lệ câu mở đầu bằng từ nối, câu dài/ngắn, dấu phẩy/câu, độ dài từ trung bình) trên ~3.000 bài/lớp ICCIES-2025; từ ~220 từ trở lên dùng hoàn toàn logistic (bỏ trộn heuristic). Trên mẫu 500 bài tách riêng: AUROC test 0,9106 → **0,9486**, PR-AUC 0,9472, ECE 0,0903 → **0,0297**. Trong mô hình tổng hợp mới, stylometry là một trong các tín hiệu (không còn ngưỡng vote riêng).
+- `benchmarks/results_iccsies_stylometry.json` được sinh lại với PR-AUC, bootstrap CI, lát cắt mới (số liệu AUROC không đổi).
+- Đồng bộ thuật ngữ toàn dự án: **Tầng 4A–4C** cho đạo văn; thống nhất mô tả CLI (`--ref-dir` hỗ trợ `.pdf`/`.docx`/`.txt`), `requirements.txt` khớp extras `[full]`.
+- Tầng 4C (web) chọn tối đa 3 câu đặc trưng/trang và xoay vòng giữa các trang (thay vì 1 câu/trang) trong giới hạn `--web-max-queries`, tăng recall mà không tăng số truy vấn.
+- Tầng 4B vẫn ghi nhận tín hiệu viết lại trên đoạn đã bị gắn cờ nguyên văn (4A) thay vì bỏ qua toàn bộ đoạn.
 
 ### Added
+- `ai_detectors/{neural,scorer,coefficients,autocalibrate,metrics}.py`, `plagiarism/{verification,evidence,embedder}.py`; CLI `--bino-observer`, `--bino-performer`, `--fd-model`, `--auto-calibrate`, `--web-fetch-pages`, `--semantic-threshold`.
+- `benchmarks/fit_ai_model.py`: khớp 6 bộ hệ số mô hình chấm từ file tín hiệu JSONL, kiểm chứng chéo theo tài liệu, in AUROC/TPR/FPR và tự sinh `coefficients.py`.
 - OCR tùy chọn (`--ocr`, `AuditConfig.enable_ocr`, `extractor.py`, notebook Colab): dùng Tesseract `vie+eng` qua PyMuPDF cho trang PDF dạng ảnh scan không có lớp văn bản; thiếu Tesseract sẽ cảnh báo một lần và bỏ qua trang thay vì lỗi.
-- Preset độ nhạy `AuditConfig.sensitivity` (`strict` | `balanced` | `screening`) và cờ CLI `--sensitivity`: `screening` hạ ngưỡng cảnh báo vàng (`ai_medium_threshold=50`), giảm shrinkage văn ngắn (`shrinkage_k=25`), soi cấp câu từ 45% và cho phép đoạn tin cậy thấp chỉ lên mức vàng (không bao giờ lên đỏ); `strict` nâng ngưỡng đỏ/vàng để giảm dương tính giả. Giá trị tùy chỉnh tường minh luôn được ưu tiên.
-- Hiệu chuẩn bổ sung trong `AuditConfig`: `shrinkage_k` (fit bằng script), `fastdetect_window_agg` (`mean` | `p75` | `max`, hàm thuần Python `aggregate_window_scores`) và cờ CLI `--window-agg`.
-- Thống kê cấp câu (`sentence_ai_mean`, `sentence_ai_max`, `sentence_ai_ratio_high`) được ghi vào JSON report; ngưỡng soi câu cấu hình `sentence_drilldown_min_prob` (`--drilldown-min-prob`); tín hiệu cấp câu thử nghiệm `use_sentence_signal` (`--sentence-signal`, mặc định tắt) chỉ nâng đoạn trộn người+AI lên mức vàng.
-- `benchmarks/benchmark.py`: thêm PR-AUC (`average_precision`), khoảng tin cậy 95% bootstrap (`--bootstrap`, `--seed`), AUROC O(n log n) xử lý ties, lát cắt độ dài 3 bucket (`<120`, `120-250`, `>250` từ) và lát cắt theo miền, cờ `reliable` cho lát cắt quá ít mẫu một lớp, TPR/FPR theo lát cắt tại ngưỡng vận hành toàn cục, và retry/backoff khi datasets-server trả 429.
-- `benchmarks/fit_calibration.py`: fit midpoint/slope từng lớp neural (Platt scaling), lưới `shrinkage_k`, trọng số Ensemble trên simplex (logistic loss trong không gian xác suất) trên tập phát triển, đánh giá một lần trên holdout so với pipeline mặc định, in `drop_in_snippet`.
-- `benchmarks/benchmark_plagiarism.py` + `benchmarks/plagiarism_seed_pairs.jsonl`: đo riêng từng tín hiệu đạo văn (Winnowing 4A, TF-IDF, BGE-M3 nếu có, hybrid, snippet web), AUROC/PR-AUC/operating point, tách verbatim vs paraphrase, gợi ý ngưỡng theo FPR.
+- `benchmarks/benchmark.py`: PR-AUC (`average_precision`), khoảng tin cậy 95% bootstrap (`--bootstrap`, `--seed`), AUROC O(n log n) xử lý ties, lát cắt độ dài 3 bucket và lát cắt theo miền, cờ `reliable` cho lát cắt quá ít mẫu một lớp, TPR/FPR theo lát cắt, retry/backoff khi datasets-server trả 429; `--scorer ensemble` chấm bằng đúng mô hình chấm của pipeline và xuất tín hiệu thô.
+- `benchmarks/benchmark_plagiarism.py` + `benchmarks/plagiarism_seed_pairs.jsonl`: đo riêng từng tín hiệu đạo văn (Winnowing 4A, TF-IDF, BGE-M3 nếu có, hybrid, snippet web), AUROC/PR-AUC/operating point, tách verbatim vs paraphrase.
 - `benchmarks/domain_dataset_template.jsonl`: mẫu thu thập tập nhãn miền luận văn/báo cáo (gồm loại AI đã được người chỉnh sửa, `split_group` chống rò rỉ, `ai_model`).
-
-### Changed
-- **Stylometry huấn luyện lại với 13 đặc trưng** (thêm từ chức năng, đa dạng từ mở đầu câu, tỷ lệ câu mở đầu bằng từ nối, câu dài/ngắn, dấu phẩy/câu, độ dài từ trung bình) trên ~3.000 bài/lớp ICCIES-2025; từ ~220 từ trở lên dùng hoàn toàn logistic (bỏ trộn heuristic). Trên mẫu 500 bài tách riêng: AUROC test 0,9106 → **0,9486**, PR-AUC 0,9472, ECE 0,0903 → **0,0297**, TPR tại ngưỡng 75: 43,2% → 78,4% (FPR 5,6%); trên mẫu kiểm chứng 2.000 bài: AUROC 0,9393, ECE 0,031. Ngưỡng vote mặc định của lớp nâng 65 → **70**.
-- `run_ai_detectors`: hạ mức cảnh báo theo độ tin cậy đi qua helper `_finalize_level`; đoạn tin cậy thấp mặc định vẫn `insufficient`, ở `screening` được lên tối đa mức vàng. Thêm `--use-sentence-signal` qua `--sentence-signal` (mặc định tắt).
 - `benchmarks/train_stylometry.py`: script huấn luyện lại hệ số logistic từ JSONL/CSV hoặc mẫu ICCIES, in `_LOGI_MU/_LOGI_SD/_LOGI_W/_LOGI_B`, báo AUROC/PR-AUC/ECE và operating point.
-- Tài liệu: README, `benchmarks/README.md`, `CONTRIBUTING.md` cập nhật preset độ nhạy, quy trình fit hiệu chuẩn, benchmark đạo văn và mẫu dữ liệu miền đích.
-- `benchmarks/results_iccsies_stylometry.json` được sinh lại với PR-AUC, bootstrap CI, lát cắt mới (số liệu AUROC không đổi).
-- Đồng bộ thuật ngữ toàn dự án: **Lớp 1–3** cho phát hiện AI, **Tầng 4A–4C** cho đạo văn; thống nhất mô tả CLI (`--ref-dir` hỗ trợ `.pdf`/`.docx`/`.txt`), `requirements.txt` khớp extras `[full]`, notebook Colab còn 3 ô và tài liệu README/CONTRIBUTING không còn tham chiếu giao diện Web.
-- Tầng 4C (web) chọn tối đa 3 câu đặc trưng/trang và xoay vòng giữa các trang (thay vì 1 câu/trang) trong giới hạn `--web-max-queries`, tăng recall mà không tăng số truy vấn.
-- Tầng 4B vẫn ghi nhận tín hiệu Paraphrase trên đoạn đã bị gắn cờ nguyên văn (4A) thay vì bỏ qua toàn bộ đoạn.
 
 ### Removed
+- Ensemble trọng số cố định 45/40/15 với biểu quyết 3 lớp, `shrinkage_k`, `fastdetect_window_agg` / `--window-agg`, `use_sentence_signal` / `--sentence-signal` và `benchmarks/fit_calibration.py`.
+- Không còn phụ thuộc gói `Binoculars` bên ngoài (công thức cài trực tiếp trong `ai_detectors/binoculars_layer.py`); notebook Colab bỏ bước clone và tự cài gói kèm extras `[colab]`.
 - Gỡ bỏ giao diện Web kéo-thả Gradio (`src/pdf_auditor/web_ui.py`, lệnh `pdf-auditor-ui`, extras `[ui]` và phụ thuộc `gradio` trong `[colab]`/`requirements.txt`, ô Bước 2A trong notebook Colab) — dự án chỉ còn CLI (`pdf-auditor`) và Python API (`run_pipeline`).
 
 ### Fixed
-- Sửa hiệu chuẩn cấp trang: điểm Ensemble/neural cấp trang nay là trung bình có trọng số **xác suất đã hiệu chuẩn** của từng đoạn (đoạn tin cậy thấp giảm nửa trọng số), không hiệu chuẩn lại điểm thô trung bình theo tổng số từ trang — tránh khử mất shrinkage của đoạn ngắn và thổi phồng điểm AI cấp trang.
+- Tầng 4B chế độ nội bộ dùng chỉ số *cửa sổ* để truy cập danh sách *đoạn* khi đoạn dài hơn 140 từ bị chia thành nhiều cửa sổ → `IndexError` hoặc đối chiếu nhầm đoạn (có test hồi quy).
+- `--auto-calibrate` truyền nhãn (0/1) thay vì văn bản mẫu vào tokenizer → toàn bộ lớp neural không chạy, mọi đoạn thành "chưa đủ bằng chứng" nhưng tiến trình vẫn kết thúc bình thường. Đã sửa thứ tự và cho phép lỗi hiệu chuẩn bỏ qua (giữ thang điểm mặc định), không ảnh hưởng phần chấm điểm chính (có test hồi quy).
+- Tầng 4C (web) crash (`AttributeError`) ngay khi tìm thấy trang nguồn có khối trùng thật — `_excerpt` đọc khối trùng như đối tượng trong khi `page_match_stats` trả tuple; trước đó không có test nào đi tới nhánh có khớp thật (có test hồi quy).
+- Sửa hiệu chuẩn cấp trang: điểm cấp trang nay là trung bình theo số từ của xác suất từng đoạn (đoạn tin cậy thấp giảm nửa trọng số).
 - Đoạn có 0 từ hiệu dụng (toàn bộ nội dung bị che trích dẫn) được kéo về trung tính 50% thay vì giữ nguyên xác suất neural.
 - Stylometry không còn tự đẩy mức "trung bình" khi cả hai lớp neural đều thấp; chỉ lớp neural báo động mạnh mới kích hoạt mức trung bình ngoài ngưỡng Ensemble.
 - Gắn trạng thái "chưa đủ bằng chứng" khi thiếu neural coverage hoặc văn bản có độ tin cậy thấp; loại đoạn không có từ hiệu dụng khỏi trọng số AI cấp trang/báo cáo.

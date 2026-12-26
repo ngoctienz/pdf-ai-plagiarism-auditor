@@ -206,14 +206,14 @@ def test_benchmark_fit_sigmoid_1d_recovers_midpoint():
     assert fitted_fd["slope"] > 0
 
 
-def test_short_paragraph_shrinks_by_own_length_not_merged_window():
+def test_short_ai_paragraph_uses_block_context_but_never_red():
     short_ai = (
         "Trong bối cảnh chuyển đổi số, giải pháp tối ưu đóng vai trò quan trọng. "
         "Ngoài ra, hệ thống mang lại nhiều lợi ích một cách toàn diện và hiệu quả."
     )
     neighbor = " ".join(["đoạn văn tiếp theo mô tả chi tiết số liệu xưởng sản xuất"] * 4) + "."
     p1 = ParagraphResult(page_num=1, para_index=1, text=short_ai, word_count=len(short_ai.split()), bbox=(0, 0, 100, 100))
-    p2 = ParagraphResult(page_num=1, para_index=2, text=neighbor, word_count=len(neighbor.split()), bbox=(0, 110, 100, 210))
+    p2 = ParagraphResult(page_num=1, para_index=2, text=neighbor, word_count=len(neighbor.split()), bbox=(0, 0, 110, 210))
     page = PageResult(
         page_num=1,
         page_width=595,
@@ -225,10 +225,11 @@ def test_short_paragraph_shrinks_by_own_length_not_merged_window():
         paragraphs=[p1, p2],
     )
     run_ai_detectors([page], AuditConfig(pdf_path="x.pdf", mock_ai=True))
-    # Đoạn 1 chỉ ~29 từ -> shrinkage phải kéo xác suất Binoculars/FastDetect về gần 50% (không được > 76%)
+    # Đoạn 1 chỉ ~29 từ: được chấm kèm khối ngữ cảnh gồm cả đoạn kề, nhưng tin cậy thấp nên không bao giờ đỏ.
     assert p1.effective_word_count < 40
-    assert p1.bino_ai_prob is not None and p1.bino_ai_prob < 76.0
-    assert p1.fastdetect_ai_prob is not None and p1.fastdetect_ai_prob < 76.0
+    assert p1.confidence == "low"
+    assert p1.ai_level == "medium"
+    assert p1.context_word_count == p1.effective_word_count + p2.effective_word_count
 
 
 def test_stylometry_logistic_features_invariant_to_pyvi():
@@ -351,7 +352,6 @@ def test_hf_model_revisions_all_pinned():
         MODEL_BINOCULARS_OBSERVER,
         MODEL_BINOCULARS_PERFORMER,
         MODEL_EMBEDDING_SEMANTIC,
-        MODEL_FASTDETECT_FALLBACK,
         MODEL_FASTDETECT_PRIMARY,
         MODEL_REVISIONS,
     )
@@ -360,7 +360,6 @@ def test_hf_model_revisions_all_pinned():
         MODEL_BINOCULARS_OBSERVER,
         MODEL_BINOCULARS_PERFORMER,
         MODEL_FASTDETECT_PRIMARY,
-        MODEL_FASTDETECT_FALLBACK,
         MODEL_EMBEDDING_SEMANTIC,
     ):
         sha = MODEL_REVISIONS.get(m, "")
@@ -396,37 +395,40 @@ def test_short_intro_before_bullets_preserved_and_low_confidence(tmp_path: Path)
     assert any("bullet" in r for r in reasons)
 
 
-def test_benchmark_partial_ensemble_guard(monkeypatch):
+def test_benchmark_ensemble_needs_extra_scorer_unless_allowed(monkeypatch):
     import types
-    import pdf_auditor.ai_detectors.ensemble as ens_mod
+    import pdf_auditor.ai_detectors.neural as neural_mod
+    import pdf_auditor.ai_detectors.scorer as scorer_mod
 
     bench = _load_benchmark_module()
-    # Giả lập môi trường có torch nhưng thiếu Binoculars (chỉ Fast-DetectGPT trả điểm)
-    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
-    monkeypatch.setitem(sys.modules, "binoculars", None)
+    # Giả lập môi trường có torch, cặp model chính chạy được nhưng thiếu model chấm phụ (SeaLLMs)
+    fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: False))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
 
-    def _fake_run_ai(pages, cfg):
-        for p in pages:
-            pa = p.paragraphs[0]
-            pa.bino_raw_score = None
-            pa.fastdetect_raw_score = 1.8
-            pa.fastdetect_ai_prob = 65.0
-            pa.stylometry_ai_prob = 55.0
-            pa.ensemble_ai_prob = 62.0
-            pa.effective_word_count = 100
-        return ["Fast-DetectGPT (Fake)", "Stylometry-VN (calibrated)"], "fake-fd"
+    def _fake_run(unit_texts, config, device, calib=None, while_loaded=None):
+        run = neural_mod.SignalRun()
+        for text in unit_texts:
+            run.pair[text] = {"xppl": 0.9, "llr": 1.0, "fd_base": 1.0, "fd_ins": 1.0}
+        run.pair_ok = True
+        return run
 
-    monkeypatch.setattr(ens_mod, "run_ai_detectors", _fake_run_ai)
+    class _FakeScorer:
+        def score(self, own, ctx, midpoint=0.0, slope=1.0):
+            return scorer_mod.AIScore(70.0, 0.0, "own5")
+
+    monkeypatch.setattr(neural_mod, "run_signal_extraction", _fake_run)
+    monkeypatch.setattr(scorer_mod, "AIScorer", _FakeScorer)
     rows = [
         {"text": "Mau nguoi viet " * 15, "label": 0},
         {"text": "Mau AI viet " * 15, "label": 1},
     ]
-    with pytest.raises(RuntimeError, match="binoculars"):
+    with pytest.raises(RuntimeError, match="model chấm phụ"):
         bench.score_rows(rows, "ensemble", allow_partial_ensemble=False)
 
-    scores, _, missing = bench.score_rows(rows, "ensemble", allow_partial_ensemble=True)
+    scores, records, missing = bench.score_rows(rows, "ensemble", allow_partial_ensemble=True)
     assert len(scores) == 2
-    assert missing == ["binoculars"]
+    assert missing == ["fastdetect-extra"]
+    assert records[0]["signals"]["xppl"] == 0.9  # tín hiệu thô được giữ để khớp lại mô hình
 
 
 def test_omitted_short_paragraphs_tracked_transparently(tmp_path: Path):

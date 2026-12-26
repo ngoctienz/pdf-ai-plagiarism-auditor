@@ -184,18 +184,21 @@ def _render_paragraph_card(pa: ParagraphResult) -> str:
         cls.append("st-web")
 
     badges = [f'<span class="para-num">Đoạn #{pa.para_index} ({pa.word_count} từ)</span>']
+    scope = f"đoạn + khối {pa.context_word_count} từ" if pa.context_word_count else "riêng đoạn"
     if pa.ai_level == "high":
         badges.append(
-            f'<span class="pill pill-red">🔴 AI Cao: {pa.ensemble_ai_prob:.1f}% ({pa.model_votes}/{pa.active_models})</span>'
+            f'<span class="pill pill-red">🔴 AI Cao: {pa.ensemble_ai_prob:.1f}% '
+            f'({pa.model_votes}/{pa.active_models} nguồn nghi · {scope})</span>'
         )
     elif pa.ai_level == "medium":
         badges.append(
-            f'<span class="pill pill-amber">🟡 AI TB: {pa.ensemble_ai_prob:.1f}% ({pa.model_votes}/{pa.active_models})</span>'
+            f'<span class="pill pill-amber">🟡 AI TB: {pa.ensemble_ai_prob:.1f}% '
+            f'({pa.model_votes}/{pa.active_models} nguồn nghi · {scope})</span>'
         )
     elif pa.ai_level == "insufficient":
-        badges.append('<span class="pill pill-muted">⚪ Chưa đủ bằng chứng neural</span>')
+        badges.append('<span class="pill pill-muted">⚪ Chưa đủ bằng chứng để chấm AI</span>')
     else:
-        badges.append(f'<span class="pill pill-green">⚪ Chưa thấy dấu hiệu AI: {pa.ensemble_ai_prob:.1f}%</span>')
+        badges.append(f'<span class="pill pill-green">⚪ Chưa thấy dấu hiệu AI: {pa.ensemble_ai_prob:.1f}% ({scope})</span>')
     if pa.confidence == "low":
         reason = html_lib.escape(", ".join(pa.confidence_reasons) or "ít văn bản hiệu dụng")
         badges.append(f'<span class="pill">⚠️ Độ tin cậy thấp: {reason}</span>')
@@ -206,12 +209,16 @@ def _render_paragraph_card(pa: ParagraphResult) -> str:
             f'<span class="pill pill-purple">🟣 Copy {pa.plagiarism_pct:.1f}% — {html_lib.escape(", ".join(srcs[:2]))}</span>'
         )
     if pa.is_paraphrased and pa.semantic_matches:
+        first = pa.semantic_matches[0]
+        ev = f" · {html_lib.escape(first.evidence)}" if first.evidence else ""
         badges.append(
-            f'<span class="pill pill-blue">🔵 Paraphrase {pa.semantic_matches[0].similarity_pct:.1f}% — '
-            f'{html_lib.escape(pa.semantic_matches[0].source_label)}</span>'
+            f'<span class="pill pill-blue">🔵 Viết lại nguồn {first.similarity_pct:.1f}%{ev} — '
+            f'{html_lib.escape(first.source_label)}</span>'
         )
     if pa.is_web_plagiarized and pa.web_matches:
-        badges.append(f'<span class="pill pill-orange">🌐 Trùng Web {pa.web_matches[0].similarity_pct:.1f}%</span>')
+        first_w = pa.web_matches[0]
+        ev_w = f" · {html_lib.escape(first_w.evidence)}" if first_w.evidence else ""
+        badges.append(f'<span class="pill pill-orange">🌐 Trùng Web {first_w.similarity_pct:.1f}%{ev_w}</span>')
 
     meta = (
         f'Binoculars: <b>{_fmt(pa.bino_raw_score, "", 4)}</b> ({_fmt(pa.bino_ai_prob)}) · '
@@ -233,16 +240,19 @@ def _render_paragraph_card(pa: ParagraphResult) -> str:
         extras += f'<div class="plag-sources-box"><strong>🟣 Nguồn copy nguyên văn (CopyDetect):</strong><ul>{lis}</ul></div>'
     if pa.is_paraphrased and pa.semantic_matches:
         lis = "".join(
-            f'<li><b>{html_lib.escape(sm.source_label)}</b> (Cosine <b>{sm.similarity_pct:.1f}%</b>): '
-            f'<em>“{html_lib.escape(sm.matched_excerpt[:160])}”</em></li>'
+            f'<li><b>{html_lib.escape(sm.source_label)}</b> (tương đồng <b>{sm.similarity_pct:.1f}%</b>'
+            + (f" · {html_lib.escape(sm.evidence)}" if sm.evidence else "")
+            + f'): <em>“{html_lib.escape(sm.matched_excerpt[:160])}”</em></li>'
             for sm in pa.semantic_matches[:3]
         )
-        extras += f'<div class="sem-sources-box"><strong>🔵 Nguồn trùng ý / Paraphrase (ngữ nghĩa):</strong><ul>{lis}</ul></div>'
+        extras += f'<div class="sem-sources-box"><strong>🔵 Nguồn bị viết lại / trùng ý (đã xác minh cấp câu, cụm từ):</strong><ul>{lis}</ul></div>'
     if pa.is_web_plagiarized and pa.web_matches:
         lis = "".join(
             f'<li><a href="{_safe_href(wm.url)}" target="_blank" rel="noopener noreferrer">'
             f'<b>{html_lib.escape(wm.title)}</b></a> '
-            f'(khớp <b>{wm.similarity_pct:.1f}%</b>): <em>“{html_lib.escape(wm.snippet[:160])}”</em></li>'
+            f'(khớp <b>{wm.similarity_pct:.1f}%</b>'
+            + (f" · {html_lib.escape(wm.evidence)}" if wm.evidence else "")
+            + f'): <em>“{html_lib.escape(wm.snippet[:160])}”</em></li>'
             for wm in pa.web_matches[:3]
         )
         extras += f'<div class="web-sources-box"><strong>🌐 Nguồn Internet phát hiện (Tầng 4C):</strong><ul>{lis}</ul></div>'
@@ -325,14 +335,43 @@ def generate_html_report(
     ) or '<tr><td colspan="3">Không có trang bị bỏ qua.</td></tr>'
 
     total_ai_flagged = summary.high_ai_paragraphs + summary.medium_ai_paragraphs
+    verdict = summary.ai_verdict or "insufficient"
+    verdict_label = {"high": "🔴 CAO", "medium": "🟡 TRUNG BÌNH", "low": "🟢 THẤP"}.get(verdict, "⚪ CHƯA ĐỦ DỮ LIỆU")
+    verdict_color = {"high": "#dc2626", "medium": "#d97706", "low": "#16a34a"}.get(verdict, "#64748b")
     ai_display = f"{summary.overall_ai_pct:.1f}%" if summary.ai_scored_paragraphs else "Chưa đủ dữ liệu"
-    ai_val_color = (
-        "#64748b" if not summary.ai_scored_paragraphs
-        else "#dc2626" if summary.overall_ai_pct >= 50
-        else "#d97706" if summary.overall_ai_pct >= 25
-        else "#16a34a"
+
+    # Các thông báo minh bạch: trạng thái lớp neural, tự hiệu chuẩn, phạm vi đối chiếu đạo văn.
+    notices: List[str] = []
+    layers = summary.neural_layers or {}
+    if layers and not layers.get("binoculars"):
+        notices.append(
+            '<div class="disclaimer" style="border-left-color:#dc2626">⚠️ <b>Lớp neural không chạy được</b> '
+            "(thiếu PyTorch, lỗi tải model hoặc hết VRAM): mọi đoạn được đánh dấu “chưa đủ căn cứ”, "
+            "điểm AI tổng hợp không có ý nghĩa.</div>"
+        )
+    elif layers and not layers.get("extra_scorer"):
+        notices.append(
+            '<div class="disclaimer" style="border-left-color:#d97706">ℹ️ <b>Model chấm phụ (SeaLLMs) không nạp được</b>: '
+            "mô hình tổng hợp vẫn chạy với bộ hệ số không cần nó (chính xác giảm nhẹ).</div>"
+        )
+    calib = (summary.ai_calibration or {}).get("scorer") or {}
+    if calib.get("accepted"):
+        notices.append(
+            f'<div class="disclaimer" style="border-left-color:#0284c7">🎯 Đã tự hiệu chuẩn thang điểm trên '
+            f"{calib['n']} mẫu tin tức tiếng Việt có nhãn: AUROC {calib['auroc']:.3f}, bắt "
+            f"{calib['tpr_at_fpr5'] * 100:.0f}% văn AI khi báo nhầm ≤ 5%.</div>"
+        )
+    notices.append(
+        f'<div class="disclaimer" style="border-left-color:#7c3aed">📚 <b>Phạm vi kiểm tra đạo văn:</b> '
+        f"{html_lib.escape(summary.plagiarism_scope)} — “không phát hiện” chỉ có nghĩa là không trùng với "
+        "các nguồn đã đối chiếu.</div>"
     )
-    ai_donut_color = "#dc2626" if summary.overall_ai_pct >= 50 else "#d97706"
+    if summary.insufficient_ai_paragraphs > 0:
+        notices.append(
+            f'<div class="disclaimer">ℹ️ Có {summary.insufficient_ai_paragraphs} đoạn chưa đủ bằng chứng để chấm AI '
+            "(quá ngắn, toàn bảng/số liệu, hoặc không có lớp neural); các đoạn này không tính vào điểm AI tổng hợp.</div>"
+        )
+    notices_html = "".join(notices)
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="vi">
@@ -355,18 +394,19 @@ def generate_html_report(
   </div>
 </div></header>
 <div class="container"><div class="disclaimer">⚠️ <strong>Kết quả chỉ để sàng lọc, không phải bằng chứng.</strong>
-Điểm AI là chỉ số heuristic chưa được hiệu chuẩn trên tập dữ liệu tiếng Việt có nhãn; văn bản người viết trang trọng,
-văn dịch hoặc văn kỹ thuật có thể bị gắn cờ nhầm (dương tính giả), và văn AI đã chỉnh sửa có thể lọt lưới.
-Không dùng báo cáo này làm căn cứ duy nhất để kết luận gian lận học thuật — cần đối chiếu bản nháp, nguồn trích dẫn
-và trao đổi trực tiếp với tác giả.</div>
-<div class="disclaimer">ℹ️ Có {summary.insufficient_ai_paragraphs} đoạn chưa đủ bằng chứng neural để đưa ra mức AI; các đoạn này không được tính vào điểm AI tổng hợp.</div></div>
+Điểm AI đến từ mô hình được hiệu chuẩn trên văn bản tiếng Việt có nhãn (tin tức ICCIES-2025 và luận văn đồng chủ đề).
+Ở cấp đoạn, mô hình đạt AUROC ~0,96 khi kiểm chứng chéo, nhưng vẫn có thể nhầm với văn người viết trang trọng, văn dịch,
+văn kỹ thuật, và có thể lọt văn AI đã được người chỉnh sửa kỹ. Không dùng báo cáo này làm căn cứ duy nhất để kết luận
+gian lận học thuật — cần đối chiếu bản nháp, nguồn trích dẫn và trao đổi trực tiếp với tác giả.</div>
+{notices_html}</div>
 
 <main class="container main">
   <section class="kpi-grid">
-    <div class="card kpi-card"><div><div class="kpi-label">Điểm AI trung bình (trọng số từ)</div>
-      <div class="kpi-value" style="color:{ai_val_color}">{ai_display}</div>
-      <div class="kpi-sub">🔴 {summary.high_ai_paragraphs} cao · 🟡 {summary.medium_ai_paragraphs} TB · ⚪ {summary.insufficient_ai_paragraphs} chưa đủ căn cứ</div></div>
-      {_svg_donut(summary.overall_ai_pct, ai_donut_color)}</div>
+    <div class="card kpi-card"><div><div class="kpi-label">Nghi do AI sinh — toàn tài liệu</div>
+      <div class="kpi-value" style="color:{verdict_color}">{verdict_label}</div>
+      <div class="kpi-sub">{html_lib.escape(summary.ai_verdict_text)}</div>
+      <div class="kpi-sub">Điểm TB (trọng số từ) {ai_display} · 🔴 {summary.high_ai_paragraphs} đoạn cao · 🟡 {summary.medium_ai_paragraphs} đoạn TB · ⚪ {summary.insufficient_ai_paragraphs} chưa đủ căn cứ</div></div>
+      {_svg_donut(summary.overall_ai_pct, verdict_color)}</div>
 
     <div class="card kpi-card"><div><div class="kpi-label">Copy Nguyên văn (4A)</div>
       <div class="kpi-value" style="color:#6d28d9">{summary.overall_plagiarism_pct:.1f}%</div>

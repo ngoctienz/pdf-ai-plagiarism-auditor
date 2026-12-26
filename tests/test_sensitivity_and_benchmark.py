@@ -1,4 +1,4 @@
-"""Kiểm thử preset độ nhạy, hiệu chuẩn, benchmark nâng cấp và benchmark đạo văn."""
+"""Kiểm thử preset độ nhạy, CLI, benchmark và khớp mô hình AI."""
 
 import importlib.util
 import json
@@ -7,12 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pdf_auditor.ai_detectors.calibration import compute_ensemble_metrics
-from pdf_auditor.ai_detectors.ensemble import (
-    _apply_sentence_signal,
-    _finalize_level,
-    run_ai_detectors,
-)
+from pdf_auditor.ai_detectors.ensemble import _finalize_level, run_ai_detectors
 from pdf_auditor.ai_detectors.fastdetect_layer import aggregate_window_scores
 from pdf_auditor.cli import parse_args
 from pdf_auditor.models import AuditConfig, PageResult, ParagraphResult
@@ -34,14 +29,13 @@ def _load_script(name: str, filename: str):
 def test_sensitivity_presets_and_custom_override():
     screening = AuditConfig(pdf_path="x.pdf", sensitivity="screening")
     assert screening.ai_medium_threshold == 45.0
-    assert screening.ai_high_threshold == 75.0  # giữ ngưỡng đỏ để bảo vệ precision
-    assert screening.shrinkage_k == 15.0
+    assert screening.ai_high_threshold == 80.0
     assert screening.allow_low_confidence_medium is True
-    assert screening.sentence_drilldown_min_prob == 40.0
+    assert screening.sentence_drilldown_min_prob == 45.0
 
     strict = AuditConfig(pdf_path="x.pdf", sensitivity="strict")
-    assert strict.ai_high_threshold == 80.0
-    assert strict.ai_medium_threshold == 62.0
+    assert strict.ai_high_threshold == 92.0
+    assert strict.ai_medium_threshold == 70.0
     assert strict.allow_low_confidence_medium is False
 
     # Tùy chỉnh tường minh không bị preset ghi đè
@@ -54,11 +48,15 @@ def test_sensitivity_presets_and_custom_override():
 
 def test_config_validation_new_fields():
     with pytest.raises(ValueError):
-        AuditConfig(pdf_path="x.pdf", shrinkage_k=0)
+        AuditConfig(pdf_path="x.pdf", ai_logit_slope=0)
     with pytest.raises(ValueError):
-        AuditConfig(pdf_path="x.pdf", fastdetect_window_agg="median")
+        AuditConfig(pdf_path="x.pdf", semantic_candidate_threshold=0.9)  # > semantic_threshold
+    with pytest.raises(ValueError):
+        AuditConfig(pdf_path="x.pdf", ai_block_min_words=500)  # > ai_block_max_words
     with pytest.raises(ValueError):
         AuditConfig(pdf_path="x.pdf", sentence_drilldown_min_prob=120)
+    with pytest.raises(ValueError):
+        AuditConfig(pdf_path="x.pdf", ai_medium_threshold=95, ai_high_threshold=85)
 
 
 def test_cli_help_exits_cleanly(capsys):
@@ -66,18 +64,24 @@ def test_cli_help_exits_cleanly(capsys):
         parse_args(["--help"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "--sensitivity" in out and "--window-agg" in out
+    assert "--sensitivity" in out and "--ai-high" in out and "--auto-calibrate" in out
 
 
-def test_cli_sensitivity_and_window_flags():
+def test_cli_sensitivity_and_model_flags():
     cfg = parse_args(["--pdf", "x.pdf", "--sensitivity", "screening"])
     assert cfg.sensitivity == "screening"
     assert cfg.ai_medium_threshold == 45.0
     assert cfg.allow_low_confidence_medium is True
 
-    cfg2 = parse_args(["--pdf", "x.pdf", "--window-agg", "p75", "--sentence-signal"])
-    assert cfg2.fastdetect_window_agg == "p75"
-    assert cfg2.use_sentence_signal is True
+    cfg2 = parse_args(
+        ["--pdf", "x.pdf", "--fd-model", "none", "--bino-observer", "org/base", "--auto-calibrate",
+         "--ai-high", "90", "--ai-medium", "65", "--no-sentence-drilldown"]
+    )
+    assert cfg2.fastdetect_model == "none"
+    assert cfg2.bino_observer_model == "org/base"
+    assert cfg2.auto_calibrate is True
+    assert cfg2.ai_high_threshold == 90.0 and cfg2.ai_medium_threshold == 65.0
+    assert cfg2.enable_sentence_drilldown is False
     assert cfg2.sensitivity == "balanced"
 
     # Truyền tường minh ngưỡng drilldown vẫn có hiệu lực cùng preset
@@ -85,18 +89,7 @@ def test_cli_sensitivity_and_window_flags():
     assert cfg3.sentence_drilldown_min_prob == 50.0
 
 
-# ---------------------------------------------------------------- calibration
-
-
-def test_shrinkage_k_controls_length_penalty():
-    base = AuditConfig(pdf_path="x.pdf", shrinkage_k=20.0)
-    strong = AuditConfig(pdf_path="x.pdf", shrinkage_k=120.0)
-    *_, ens_soft, _, _, level_soft = compute_ensemble_metrics(0.80, 2.6, 70.0, base, effective_words=60)  # type: ignore[misc]
-    *_, ens_strong, _, _, _ = compute_ensemble_metrics(0.80, 2.6, 70.0, strong, effective_words=60)  # type: ignore[misc]
-    assert ens_strong < ens_soft
-    # Không có từ hiệu dụng vẫn về trung tính
-    _, _, ens_zero, *_ = compute_ensemble_metrics(0.75, 2.8, 99.0, base, effective_words=0)
-    assert ens_zero < 60.0
+# ---------------------------------------------------------------- guardrails
 
 
 def test_low_confidence_medium_guardrails():
@@ -108,29 +101,6 @@ def test_low_confidence_medium_guardrails():
     # Đoạn tin cậy thấp KHÔNG BAO GIỜ lên đỏ, kể cả ở chế độ sàng lọc
     assert _finalize_level("high", "low", screening) == "medium"
     assert _finalize_level("high", "high", screening) == "high"
-
-
-def test_sentence_signal_boost_only_yellow():
-    cfg_on = AuditConfig(pdf_path="x.pdf", use_sentence_signal=True)
-    cfg_off = AuditConfig(pdf_path="x.pdf", use_sentence_signal=False)
-    para = ParagraphResult(page_num=1, para_index=1, text="x", word_count=120, bbox=(0, 0, 1, 1))
-    para.ensemble_ai_prob = 45.0
-    para.ai_level = "low"
-    para.sentence_ai_mean = 78.0
-    para.sentence_ai_max = 90.0
-    para.sentence_ai_ratio_high = 0.7
-
-    para_off = ParagraphResult(page_num=1, para_index=1, text="x", word_count=120, bbox=(0, 0, 1, 1))
-    para_off.ensemble_ai_prob = 45.0
-    para_off.ai_level = "low"
-    para_off.sentence_ai_mean = 78.0
-    para_off.sentence_ai_max = 90.0
-    para_off.sentence_ai_ratio_high = 0.7
-    _apply_sentence_signal(para_off, cfg_off)
-    assert para_off.ai_level == "low"
-
-    _apply_sentence_signal(para, cfg_on)
-    assert para.ai_level == "medium"
 
 
 def test_aggregate_window_scores_variants():
@@ -218,38 +188,44 @@ def test_benchmark_slices_by_length_and_domain():
     assert "thesis" in dom_s and "news" not in dom_s  # news chỉ có 1 lớp
 
 
-# ---------------------------------------------------------------- fit_calibration
+# ---------------------------------------------------------------- fit_ai_model
 
 
-def test_fit_calibration_recovers_weights_and_improves_logloss(tmp_path):
-    fit_mod = _load_script("fit_cal_mod_test", "fit_calibration.py")
+def test_fit_ai_model_recovers_signal_direction_with_cross_validation(tmp_path):
+    fit_mod = _load_script("fit_ai_mod_test", "fit_ai_model.py")
     import random
 
     rng = random.Random(11)
     rows = []
-    for i in range(160):
+    for i in range(240):
         y = i % 2
-        wc = rng.choice([100, 200, 300])
-        rows.append({
-            "label": y,
-            "domain": "synthetic",
-            "word_count": wc,
-            "bino_raw": round(rng.gauss(0.83 if y else 0.97, 0.03), 4),
-            "fastdetect_raw": round(rng.gauss(2.1 if y else 0.9, 0.25), 4),
-            "stylometry_prob": round(rng.gauss(75 if y else 45, 12), 1),
-        })
-    path = tmp_path / "scores.jsonl"
-    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
-    loaded = fit_mod.load_score_rows(str(path))
-    result = fit_mod.fit_calibration(loaded, seed=5, k_grid=(10.0, 40.0, 80.0), n_boot=30)
-    assert 0.85 <= result["suggested_binoculars_calibration"]["midpoint"] <= 0.95
-    weights = result["suggested_ensemble_weights"]
-    assert sum(weights.values()) == pytest.approx(1.0, abs=1e-3)
-    assert weights["binoculars"] > 0 and weights["fastdetect"] > 0
-    fitted_ll = result["holdout_metrics"]["fitted_pipeline"]["log_loss"]
-    default_ll = result["holdout_metrics"]["default_pipeline"]["log_loss"]
-    assert fitted_ll <= default_ll + 0.02
-    assert result["holdout_metrics"]["fitted_pipeline"]["auroc"] >= 0.9
+        rows.append(
+            fit_mod.signal_row(
+                label=y,
+                group=f"doc{i // 2}",
+                domain="synthetic",
+                p_xppl=round(rng.gauss(0.83 if y else 0.97, 0.03), 4),
+                p_llr=round(rng.gauss(1.04 if y else 0.99, 0.01), 4),
+                p_fd_base=round(rng.gauss(2.1 if y else 0.9, 0.25), 4),
+                p_fd_ins=round(rng.gauss(2.0 if y else 0.85, 0.25), 4),
+                p_stylo=round(rng.gauss(75 if y else 45, 12), 1),
+                b_xppl=round(rng.gauss(0.84 if y else 0.97, 0.03), 4),
+                b_llr=round(rng.gauss(1.035 if y else 0.99, 0.01), 4),
+                b_fd_base=round(rng.gauss(2.0 if y else 0.95, 0.25), 4),
+                b_fd_ins=round(rng.gauss(1.9 if y else 0.9, 0.25), 4),
+                b_stylo=round(rng.gauss(74 if y else 46, 12), 1),
+            )
+        )
+    result = fit_mod.fit_models(rows, folds=4, seed=5)
+    own = result["models"]["own5"]
+    assert own["features"] == ["p_xppl", "p_llr", "p_fd_base", "p_fd_ins", "p_stylo"]
+    assert len(own["weight"]) == len(own["mean"]) == len(own["std"]) == 5
+    # Hướng hệ số đúng: xppl thấp = AI; các tín hiệu còn lại cao = AI
+    assert own["weight"][0] < 0 and all(w > 0 for w in own["weight"][1:])
+    assert result["cv_metrics"]["own5"]["auroc"] >= 0.9
+    assert "own5" in result["cv_metrics"] and "full10" in result["cv_metrics"]
+    source = fit_mod.render_coefficients_module(result)
+    assert "AI_MODELS" in source and '"own5"' in source
 
 
 def test_train_stylometry_script_runs_and_outputs_constants():

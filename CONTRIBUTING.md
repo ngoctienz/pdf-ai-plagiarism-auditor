@@ -21,14 +21,18 @@ pytest -v
 | Đổi model AI / Embedding, bảng màu PDF, danh sách cụm từ nối AI | `src/pdf_auditor/constants.py` |
 | Thay đổi ngưỡng mặc định, thêm tham số cấu hình mới | `src/pdf_auditor/models.py` + `src/pdf_auditor/cli.py` |
 | Cải thiện lọc trang bìa, mục lục, tài liệu tham khảo, trích dẫn | `src/pdf_auditor/text_utils.py` & `src/pdf_auditor/extractor.py` |
-| Chỉnh trọng số Ensemble hoặc công thức quy đổi xác suất | `src/pdf_auditor/ai_detectors/calibration.py` |
-| Nâng cấp Lớp 1 / Lớp 2 / Lớp 3 AI | `src/pdf_auditor/ai_detectors/{binoculars,fastdetect,stylometry}_layer.py` |
+| Đổi tín hiệu neural (Binoculars, Fast-DetectGPT, soi cấp câu) | `src/pdf_auditor/ai_detectors/{neural,binoculars_layer,fastdetect_layer}.py` |
+| Chỉnh cách ghép đoạn thành khối ngữ cảnh, quy tắc mức cảnh báo cấp đoạn/trang | `src/pdf_auditor/ai_detectors/ensemble.py` & `scorer.py` |
+| Khớp lại hệ số mô hình chấm AI | `benchmarks/fit_ai_model.py` → `src/pdf_auditor/ai_detectors/coefficients.py` (file tự sinh, không sửa tay) |
+| Quy đổi điểm thô từng tín hiệu sang xác suất hiển thị | `src/pdf_auditor/ai_detectors/calibration.py` |
+| Nâng cấp Lớp 3 (Stylometry) | `src/pdf_auditor/ai_detectors/stylometry_layer.py` |
 | Nâng cấp Tầng 4A / 4B / 4C Đạo văn | `src/pdf_auditor/plagiarism/{verbatim,semantic,web}.py` |
+| Quy tắc quyết định "sao chép / viết lại nguồn" (dùng chung 4B và 4C) | `src/pdf_auditor/plagiarism/verification.py` (ngưỡng trong `models.py`, đo theo `benchmarks/README.md`) |
 | Chỉnh giao diện (CSS/JS) hoặc bố cục Dashboard HTML | `src/pdf_auditor/reporting/assets.py` & `html_report.py` |
 | Thay đổi cột báo cáo CSV hoặc ghi chú trên PDF | `src/pdf_auditor/reporting/csv_report.py` & `annotator.py` |
 | Thay đổi cấu trúc xuất dữ liệu JSON | `src/pdf_auditor/reporting/json_report.py` |
 | Tăng phiên bản phát hành (chỉ sửa 1 chỗ duy nhất) | `src/pdf_auditor/_version.py` + ghi mục mới trong `CHANGELOG.md` |
-| Hiệu chuẩn lại ngưỡng / đo độ chính xác | `benchmarks/benchmark.py`, `benchmarks/fit_calibration.py`, `benchmarks/benchmark_plagiarism.py` (xem `benchmarks/README.md`) |
+| Đo độ chính xác / khớp hệ số | `benchmarks/benchmark.py`, `benchmarks/fit_ai_model.py`, `benchmarks/benchmark_plagiarism.py` (xem `benchmarks/README.md`) |
 | Preset độ nhạy / ngưỡng mặc định | `_SENSITIVITY_PRESETS` trong `src/pdf_auditor/models.py` + `--sensitivity` trong `cli.py` |
 
 ## 3. Quy trình gửi Pull Request

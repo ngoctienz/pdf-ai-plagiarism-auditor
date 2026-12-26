@@ -76,8 +76,18 @@ def run_pipeline(
             "hoặc các đoạn quá ngắn so với --min-words)."
         )
 
-    _notify(0.20, "Bước 2/5: Đang chấm điểm AI 3 lớp tiếng Việt...")
-    active_models, fd_model_used = run_ai_detectors(pages, config)
+    diagnostics: Dict[str, Any] = {}
+    _notify(0.20, "Bước 2/5: Đang chấm điểm AI (đoạn + khối ngữ cảnh)...")
+    active_models, fd_model_used = run_ai_detectors(pages, config, diagnostics)
+    if not config.skip_ai:
+        layers = diagnostics.get("neural_layers", {})
+        if layers and not layers.get("binoculars"):
+            print(
+                "⚠️  Lớp neural (Binoculars + Fast-DetectGPT) không chạy được -> không có căn cứ chấm AI. "
+                "Xem cảnh báo ở trên để biết nguyên nhân (thiếu PyTorch, lỗi tải model, hết VRAM...)."
+            )
+        elif layers and not layers.get("extra_scorer"):
+            print("ℹ️  Model chấm phụ (SeaLLMs) không nạp được -> chấm bằng bộ hệ số không cần nó.")
 
     _notify(0.60, "Bước 3/5: Đang kiểm tra đạo văn 3 tầng (nguyên văn, paraphrase, web)...")
     plag_mode, plag_engine, sem_engine, web_engine, ref_cnt = run_plagiarism_check(pages, config.ref_dir, config)
@@ -97,6 +107,8 @@ def run_pipeline(
         ref_cnt,
         active_models,
         time.time() - t0,
+        ai_calibration=diagnostics.get("calibration", {}),
+        neural_layers=diagnostics.get("neural_layers", {}),
     )
     generate_html_report(pages, summary, rep_html, semantic_threshold=config.semantic_threshold)
     generate_csv_report(pages, rep_csv)
@@ -115,22 +127,27 @@ def run_pipeline(
             f"• Đoạn ngắn bị loại (<{config.min_words} từ)  : "
             f"{summary.omitted_short_paragraphs} đoạn ({summary.omitted_short_words} từ không chấm)"
         )
+    _verdict_icon = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(summary.ai_verdict, "⚪")
+    print(
+        f"• Đánh giá AI toàn tài liệu     : {_verdict_icon} {summary.ai_verdict.upper()} — {summary.ai_verdict_text}"
+    )
     print(
         f"• Điểm AI trung bình (trọng số từ): {summary.overall_ai_pct:.1f}% "
-        f"(🔴 {summary.high_ai_paragraphs} cao | 🟡 {summary.medium_ai_paragraphs} TB)"
+        f"(🔴 {summary.high_ai_paragraphs} đoạn cao | 🟡 {summary.medium_ai_paragraphs} đoạn TB)"
     )
     print(
         f"• Copy nguyên văn (4A)         : {summary.overall_plagiarism_pct:.1f}% "
         f"(🟣 {summary.plagiarized_paragraphs} đoạn)"
     )
     print(
-        f"• Từ thuộc đoạn paraphrase (4B): {summary.overall_paraphrase_pct:.1f}% "
-        f"(🔵 {summary.paraphrased_paragraphs} đoạn ≥ {config.semantic_threshold:.2f})"
+        f"• Từ thuộc đoạn viết lại nguồn (4B): {summary.overall_paraphrase_pct:.1f}% "
+        f"(🔵 {summary.paraphrased_paragraphs} đoạn)"
     )
     print(
         f"• Từ thuộc đoạn trùng Web (4C) : {summary.overall_web_pct:.1f}% "
         f"(🌐 {summary.web_plagiarized_paragraphs} đoạn)"
     )
+    print(f"• Phạm vi kiểm tra đạo văn    : {summary.plagiarism_scope}")
     print(f"• Thời gian thực thi           : {summary.elapsed_seconds}s")
     print("-" * 78)
     print(f"📕 PDF tô màu trực tiếp        : {ann_pdf}")

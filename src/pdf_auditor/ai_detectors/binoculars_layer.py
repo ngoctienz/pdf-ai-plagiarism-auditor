@@ -1,161 +1,100 @@
-"""Lớp 1: Phát hiện AI bằng Binoculars (Qwen2.5-1.5B + Instruct, tối ưu fp16)."""
+"""Nạp model ngôn ngữ nhân quả và điểm Binoculars độc lập (Qwen2.5-1.5B + Instruct, fp16).
+
+Điểm Binoculars theo công thức của Hans et al. (ICML 2024,
+https://github.com/ahans30/Binoculars, BSD-3-Clause):
+
+    score = PPL_performer(x) / X-PPL(observer ‖ performer)
+
+điểm càng thấp càng nghi AI. So với gói `binoculars` gốc: nạp thẳng fp16 (tránh đỉnh VRAM
+fp32 ~12GB trên T4), log-softmax theo khối để không giữ cả ma trận logits, và không cần cài
+thêm gói ngoài (git clone + pip install --no-deps).
+
+Pipeline chính không gọi `binoculars_score` nữa: tín hiệu Binoculars và Fast-DetectGPT được
+tính chung trong một lượt forward ở `neural.py`. Hàm này giữ lại làm bản tham chiếu độc lập.
+"""
 
 from __future__ import annotations
 
 import math
-import os
-import warnings
-from typing import Dict, List, Tuple
+from typing import Any, Dict, Tuple
 
-import numpy as np
-from tqdm import tqdm
-
-from ..constants import (
-    MODEL_BINOCULARS_OBSERVER,
-    MODEL_BINOCULARS_PERFORMER,
-    MODEL_REVISIONS,
-)
-from ..models import AuditConfig, ParagraphResult
-from ..runtime import cleanup_vram, purge_hf_model_cache
-from .calibration import binoculars_score_to_prob
+from ..constants import MODEL_REVISIONS
 
 
-def run_binoculars_layer(
-    para_items: List[Tuple[ParagraphResult, str]],
-    config: AuditConfig,
-    device_str: str,
-) -> Tuple[Dict[Tuple[int, int], float], Dict[Tuple[int, int], float], bool]:
-    """
-    Chạy Lớp 1 Binoculars (Qwen/Qwen2.5-1.5B & Qwen2.5-1.5B-Instruct, ép fp16 ~6.1GB VRAM).
-    Trả về `(bino_scores, bino_probs_map, succeeded)`.
+def _decoder(model: Any) -> Any:
+    """Thân decoder (trả hidden states) của một causal LM."""
+    body = getattr(model, model.base_model_prefix, None)
+    return body if body is not None and hasattr(body, "forward") else model.get_decoder()
+
+
+def _lm_head(model: Any) -> Any:
+    head = model.get_output_embeddings()
+    return head if head is not None else model.lm_head
+
+
+def load_causal_lm(model_name: str, device_str: str) -> Tuple[Any, Any]:
+    """Nạp một model nhân quả (fp16 trên GPU, fp32 trên CPU) và tokenizer của nó."""
+    import torch
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+
+    dtype = torch.float16 if device_str == "cuda" else torch.float32
+    dl_kw: Dict[str, Any] = {}
+    rev = MODEL_REVISIONS.get(model_name)
+    if rev:
+        dl_kw["revision"] = rev
+    tokenizer = AutoTokenizer.from_pretrained(model_name, **dl_kw)
+    cfg = AutoConfig.from_pretrained(model_name, **dl_kw)
+    load_kwargs: Dict[str, Any] = {"config": cfg, "low_cpu_mem_usage": True, **dl_kw}
+    if device_str == "cuda":
+        load_kwargs["device_map"] = {"": 0}
+    try:
+        model = AutoModelForCausalLM.from_pretrained(model_name, dtype=dtype, **load_kwargs)
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dtype, **load_kwargs)
+    model.eval()
+    if device_str == "cpu":
+        model.to("cpu")
+    return model, tokenizer
+
+
+def binoculars_score(
+    observer: Any,
+    performer: Any,
+    tokenizer: Any,
+    text: str,
+    device: Any,
+    max_tokens: int = 512,
+    chunk: int = 64,
+) -> float:
+    """PPL_performer(text) / X-PPL(observer ‖ performer) trên tối đa `max_tokens` token.
+
+    PPL là cross-entropy trung bình của performer với các token 1..T-1; X-PPL là
+    cross-entropy trung bình giữa phân phối của observer và của performer trên tất cả
+    T vị trí. Trả NaN nếu văn bản quá ngắn hoặc số học không hợp lệ.
     """
     import torch
 
-    bino_scores: Dict[Tuple[int, int], float] = {}
-    bino_probs_map: Dict[Tuple[int, int], float] = {}
-    succeeded = False
-    bino = None
-
-    try:
-        from binoculars import Binoculars  # type: ignore
-
-        for attempt in (1, 2):
-            try:
-                tag = "" if attempt == 1 else " [Thử tải lại sạch, tắt Xet]"
-                print(
-                    f"\n▶ Đang nạp Lớp 1 [Binoculars]: "
-                    f"{MODEL_BINOCULARS_OBSERVER} + {MODEL_BINOCULARS_PERFORMER} (fp16){tag}..."
-                )
-                obs_path = MODEL_BINOCULARS_OBSERVER
-                perf_path = MODEL_BINOCULARS_PERFORMER
-                try:
-                    from huggingface_hub import snapshot_download
-
-                    obs_rev = MODEL_REVISIONS.get(MODEL_BINOCULARS_OBSERVER)
-                    perf_rev = MODEL_REVISIONS.get(MODEL_BINOCULARS_PERFORMER)
-                    if obs_rev:
-                        obs_path = snapshot_download(MODEL_BINOCULARS_OBSERVER, revision=obs_rev)
-                    if perf_rev:
-                        perf_path = snapshot_download(MODEL_BINOCULARS_PERFORMER, revision=perf_rev)
-                except Exception as rev_exc:
-                    print(
-                        f"   ⚠️  Không thể ghim revision Binoculars qua snapshot_download ({type(rev_exc).__name__}: {rev_exc}); "
-                        "đang tải nhánh mặc định -> kết quả có thể không tái lập 100%."
-                    )
-
-                # Thư viện `binoculars` gọi from_pretrained với `torch_dtype=` -> transformers mới
-                # in cảnh báo deprecation trông như lỗi; ẩn riêng cảnh báo đó khi nạp mô hình.
-                with warnings.catch_warnings():
-                    warnings.filterwarnings("ignore", message=r".*`?torch_dtype`? is deprecated.*")
-                    bino = Binoculars(
-                        observer_name_or_path=obs_path,
-                        performer_name_or_path=perf_path,
-                        use_bfloat16=False,
-                        max_token_observed=512,
-                    )
-                break
-            except Exception as load_exc:
-                if attempt == 1 and (
-                    "header" in str(load_exc).lower() or "safetensor" in type(load_exc).__name__.lower()
-                ):
-                    print(f"   ⚠️ Cache Binoculars bị hỏng ({load_exc}) -> xóa cache & tải lại sạch...")
-                    os.environ["HF_HUB_DISABLE_XET"] = "1"
-                    purge_hf_model_cache(MODEL_BINOCULARS_OBSERVER)
-                    purge_hf_model_cache(MODEL_BINOCULARS_PERFORMER)
-                    cleanup_vram("Rollback Binoculars")
-                    continue
-                raise
-
-        if device_str == "cuda":
-            try:
-                bino.observer_model.half()
-                bino.performer_model.half()
-                torch.cuda.empty_cache()
-                probe_sc = bino.compute_score("Kiểm tra độ ổn định số học float16 cho mô hình tiếng Việt.")
-                if isinstance(probe_sc, (list, tuple, np.ndarray)):
-                    probe_sc = float(probe_sc[0])
-                if not math.isfinite(float(probe_sc)):
-                    raise ValueError("Binoculars fp16 trả về NaN/Inf")
-                print(
-                    f"   ✅ Binoculars fp16 sẵn sàng "
-                    f"({torch.cuda.memory_allocated() / (1024 ** 3):.2f} GB VRAM — không OOM)"
-                )
-            except Exception as fp16_exc:
-                print(f"   ⚠️ Giữ nguyên fp32 cho Binoculars ({fp16_exc}).")
-                bino.observer_model.float()
-                bino.performer_model.float()
-                torch.cuda.empty_cache()
-
-        with torch.inference_mode():
-            _cache: Dict[str, float] = {}
-            for idx_i, (para, text) in enumerate(
-                tqdm(para_items, desc="Lớp 1 [Binoculars Qwen2.5-1.5B]", unit="đoạn")
-            ):
-                key = (para.page_num, para.para_index)
-                if text in _cache:
-                    bino_scores[key] = _cache[text]
-                    bino_probs_map[key] = binoculars_score_to_prob(
-                        bino_scores[key], config.bino_midpoint, config.bino_slope
-                    )
-                    continue
-                try:
-                    sc = bino.compute_score(text)
-                    if isinstance(sc, (list, tuple, np.ndarray)):
-                        sc = float(sc[0])
-                    bino_scores[key] = round(float(sc), 4)
-                except RuntimeError as exc:
-                    if "out of memory" in str(exc).lower() and device_str == "cuda":
-                        torch.cuda.empty_cache()
-                        sc = bino.compute_score(text[:900])
-                        if isinstance(sc, (list, tuple, np.ndarray)):
-                            sc = float(sc[0])
-                        bino_scores[key] = round(float(sc), 4)
-                    else:
-                        raise
-                _cache[text] = bino_scores[key]
-                bino_probs_map[key] = binoculars_score_to_prob(
-                    bino_scores[key], config.bino_midpoint, config.bino_slope
-                )
-                if device_str == "cuda" and (idx_i + 1) % 30 == 0:
-                    torch.cuda.empty_cache()
-
-        succeeded = True
-    except ImportError:
-        print("⚠️  Chưa cài `binoculars`. Bỏ qua Lớp 1.")
-    except Exception as exc:
-        print(f"⚠️  Lỗi Lớp 1 (Binoculars): {exc}")
-    finally:
-        if bino is not None:
-            for attr in ("observer_model", "performer_model", "tokenizer"):
-                if hasattr(bino, attr):
-                    try:
-                        delattr(bino, attr)
-                    except Exception:
-                        pass
-            del bino
-        cleanup_vram("Lớp 1 [Binoculars]")
-
-    if not succeeded:
-        bino_scores.clear()
-        bino_probs_map.clear()
-    return bino_scores, bino_probs_map, succeeded
+    ids = tokenizer(
+        text, return_tensors="pt", truncation=True, max_length=max_tokens, return_token_type_ids=False
+    )["input_ids"].to(device)
+    T = int(ids.shape[1])
+    if T < 8:
+        return float("nan")
+    head_obs, head_perf = _lm_head(observer), _lm_head(performer)
+    with torch.inference_mode():
+        h_obs = _decoder(observer)(input_ids=ids, use_cache=False).last_hidden_state
+        h_perf = _decoder(performer)(input_ids=ids, use_cache=False).last_hidden_state
+        ppl_sum, xppl_sum = 0.0, 0.0
+        for s in range(0, T, chunk):
+            e = min(T, s + chunk)
+            lp_obs = torch.log_softmax(head_obs(h_obs[0, s:e]).float(), dim=-1)
+            lp_perf = torch.log_softmax(head_perf(h_perf[0, s:e]).float(), dim=-1)
+            xppl_sum += float((lp_obs.exp() * lp_perf).sum().item()) * -1.0
+            # Hàng t dự đoán token t+1: hàng cuối cùng của chuỗi không có token để dự đoán.
+            n_tgt = e - s - (1 if e == T else 0)
+            if n_tgt > 0:
+                tgt = ids[0, s + 1 : s + 1 + n_tgt]
+                ppl_sum += float(lp_perf[:n_tgt].gather(1, tgt[:, None]).sum().item()) * -1.0
+    if not (math.isfinite(ppl_sum) and math.isfinite(xppl_sum)) or xppl_sum <= 0:
+        return float("nan")
+    return round((ppl_sum / (T - 1)) / (xppl_sum / T), 4)

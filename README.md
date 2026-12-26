@@ -1,46 +1,52 @@
-# PDF AI & Plagiarism Auditor (v3.2.0)
+# PDF AI & Plagiarism Auditor (v3.3.0)
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ngoctienz/pdf-ai-plagiarism-auditor/blob/main/notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg)](https://www.python.org/downloads/)
 [![CI](https://github.com/ngoctienz/pdf-ai-plagiarism-auditor/actions/workflows/ci.yml/badge.svg)](https://github.com/ngoctienz/pdf-ai-plagiarism-auditor/actions/workflows/ci.yml)
 
-Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đạo văn 3 tầng chuyên biệt tiếng Việt** cho tài liệu PDF — tối ưu chạy trên **Google Colab GPU T4 15GB** (mục tiêu đỉnh VRAM `< 7GB`) cũng như máy cục bộ qua CLI hoặc Python API.
+Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI & đạo văn tiếng Việt** cho tài liệu PDF — tối ưu chạy trên **Google Colab GPU T4 15GB** (đỉnh khoảng 7GB VRAM, các model nạp tuần tự) cũng như máy cục bộ qua CLI hoặc Python API.
 
-> ⚠️ **Lưu ý quan trọng:** Kết quả chỉ để sàng lọc và ưu tiên rà soát thủ công, **không phải bằng chứng** gian lận học thuật. Lớp văn phong đã được hiệu chuẩn/đo trên dữ liệu tin tức tiếng Việt có nhãn (xem mục Độ chính xác), nhưng toàn hệ thống chưa có benchmark trên luận văn; văn người viết trang trọng/văn dịch/văn kỹ thuật vẫn có thể bị gắn cờ nhầm, và văn AI đã chỉnh sửa có thể lọt lưới.
+Cách tiếp cận lấy từ các phương pháp mã nguồn mở được dùng nhiều nhất và đã được đo lại trên dữ liệu tiếng Việt: **Binoculars** (Hans et al., ICML 2024) và **Fast-DetectGPT** (Bao et al., ICLR 2024) làm tín hiệu chính, **BAAI/bge-m3** để tìm văn viết lại nguồn. Mỗi nhãn gắn trên báo cáo đều đi kèm căn cứ (mô hình nào, khối ngữ cảnh bao nhiêu từ, bao nhiêu câu khớp nguồn).
+
+> ⚠️ **Lưu ý quan trọng:** Kết quả chỉ để sàng lọc và ưu tiên rà soát thủ công, **không phải bằng chứng** gian lận học thuật. Điểm mạnh và điểm yếu đã đo trên 2.890 đoạn có nhãn (xem mục [Độ chính xác](#độ-chính-xác--benchmark)): văn do AI viết mới bị bắt 98–100%, nhưng **văn người được AI viết lại chỉ bắt được 53–69%** — đây là giới hạn của mọi detector zero-shot, không chỉ của công cụ này.
 
 ---
 
 ## Tính năng nổi bật
 
-1. **Phát hiện AI 3 lớp độc lập (Ensemble 45% + 40% + 15%)**
-   - **Lớp 1 — Binoculars (`Qwen/Qwen2.5-1.5B` & `Qwen2.5-1.5B-Instruct`, fp16):** So sánh tỷ lệ Perplexity / Cross-Perplexity tiếng Việt.
-   - **Lớp 2 — Fast-DetectGPT chuẩn hóa cửa sổ 128 token (`SeaLLMs/SeaLLMs-v3-1.5B`, fallback `Qwen/Qwen2.5-3B`):** Loại bỏ lệch điểm theo độ dài $\sqrt{L}$ + **Soi chi tiết cấp câu** cho các đoạn nghi AI.
-   - **Lớp 3 — Stylometry tiếng Việt (13 đặc trưng, 0 GB VRAM):** Burstiness, MATTR/TTR, mật độ từ nối sáo rỗng, từ chức năng, đa dạng từ mở đầu câu, tỷ lệ câu mở đầu bằng từ nối, câu dài/ngắn, độ dài từ trung bình… (logistic hiệu chuẩn + heuristic) và sinh **gợi ý chỉnh sửa cụ thể**.
-2. **Kiểm tra Đạo văn 3 tầng toàn diện**
+1. **Phát hiện AI bằng mô hình chấm tổng hợp trên cả đoạn lẫn khối ngữ cảnh**
+   - **Tín hiệu neural:** một lượt forward của cặp model `Qwen/Qwen2.5-1.5B` (base) + `Qwen2.5-1.5B-Instruct` cho đồng thời Binoculars (PPL / X-PPL), tỉ lệ log-likelihood base/instruct và Fast-DetectGPT trên cả hai model; model phụ `SeaLLMs/SeaLLMs-v3-1.5B` cộng thêm một điểm Fast-DetectGPT độc lập.
+   - **Khối ngữ cảnh 110–280 từ:** mỗi đoạn được chấm trong khối gồm các đoạn kề nhau. Đo lường cho thấy nhiễu cấp đoạn lớn (AUROC 0,86) còn cấp khối nhỏ hơn nhiều (0,92) — khối ngữ cảnh là tín hiệu mạnh nhất.
+   - **Mô hình chấm:** hồi quy logistic trên 6–12 tín hiệu đã chuẩn hóa, 6 bộ hệ số theo tín hiệu có sẵn (đoạn + khối, chỉ đoạn, chỉ khối). Hệ số khớp lại bằng `benchmarks/fit_ai_model.py`, kiểm chứng chéo theo tài liệu.
+   - **Stylometry tiếng Việt** (13 đặc trưng, 0 GB VRAM) làm tín hiệu phụ và sinh **gợi ý chỉnh sửa cụ thể**.
+   - **Đánh giá toàn tài liệu** theo tỉ lệ số từ nằm trong đoạn bị gắn cờ, hiển thị ngay trên thẻ KPI của báo cáo.
+2. **Kiểm tra đạo văn 3 tầng, có xác minh**
    - **Tầng 4A — Copy nguyên văn:** `copydetect` (`filter=False` giữ nguyên dấu tiếng Việt, tự dự phòng thuật toán Winnowing).
-   - **Tầng 4B — Paraphrase / Ngữ nghĩa:** `BAAI/bge-m3` (Cosine similarity $\ge 0.85$, tự dự phòng TF-IDF).
-   - **Tầng 4C — Quét nguồn Internet miễn phí:** `ddgs` (DuckDuckGo) + API Wikipedia tiếng Việt, gắn thẳng URL nguồn trùng.
-   - **Chế độ nội bộ (self, khi không có `--ref-dir`) chống báo giả:** chỉ coi là đạo văn khi copy một khối văn xuôi thực chất đủ dài (`self_plagiarism_min_span_chars=120`, `self_plagiarism_para_pct_threshold=30`); tự bỏ qua boilerplate thể chế (tên trường/khoa/bộ môn, tên học phần/đề tài), tiêu đề bảng Use Case, danh sách chức năng BFD/DFD, bảng đặc tả CSDL và định nghĩa chuẩn lặp lại. Tầng 4B self chỉ hiển thị độ tương đồng khi có cặp thực sự vượt ngưỡng. Chế độ external (có tài liệu tham khảo) giữ nguyên ngưỡng gốc.
+   - **Tầng 4B — Viết lại / dịch lại nguồn:** `BAAI/bge-m3` sàng lọc ứng viên (cosine ≥ 0,65) rồi **xác minh** bằng khớp cấp câu và bằng chứng bề mặt (bigram nội dung, chuỗi trùng). Chỉ cosine cao thì không đủ: văn cùng chủ đề cũng đạt 0,70–0,83. Dự phòng TF-IDF khi không có GPU.
+   - **Tầng 4C — Quét nguồn Internet miễn phí:** `ddgs` (DuckDuckGo) + API Wikipedia tiếng Việt, tải trang nguồn về để xác minh cả nguyên văn lẫn viết lại, gắn thẳng URL.
+   - **Chế độ nội bộ (self, khi không có `--ref-dir`) chống báo giả:** chỉ coi là đạo văn khi copy một khối văn xuôi thực chất đủ dài (`self_plagiarism_min_span_chars=120`, `self_plagiarism_para_pct_threshold=30`); tự bỏ qua boilerplate thể chế, tiêu đề bảng Use Case, danh sách chức năng BFD/DFD, bảng đặc tả CSDL.
 3. **Loại trừ trích dẫn & phần phụ trợ** (áp dụng nhất quán cho cả lớp AI, ngữ nghĩa, nguyên văn và web)
    - Tự động che trích dẫn hợp lệ trong ngoặc kép (`“...”`, `"..."`, `«...»`) mà không lệch offset ký tự.
    - Tự động bỏ qua trang bìa, trang front-matter (lời cảm ơn, cam đoan, nhận xét của GVHD, mục lục, danh mục), chú thích hình/bảng, bảng số liệu và mục Tài liệu tham khảo / Phụ lục.
    - **OCR tùy chọn (`--ocr`)** cho PDF dạng ảnh scan qua Tesseract (`vie+eng`); nếu chưa cài Tesseract sẽ cảnh báo và bỏ qua trang như bình thường.
 4. **Đầu ra trực quan 4 định dạng**
    - `*_annotated.pdf`: File PDF gốc được tô sáng trực tiếp theo **5 mã màu** (không tô chồng kép) kèm chú thích chi tiết.
-   - `*_report.html`: Dashboard tương tác tự chứa (biểu đồ rủi ro theo trang, bảng ưu tiên biên tập, bộ lọc đa tầng, gạch chân câu nghi AI, tô đậm từ nối sáo rỗng và gợi ý sửa).
+   - `*_report.html`: Dashboard tương tác tự chứa (biểu đồ rủi ro theo trang, bảng ưu tiên biên tập, bộ lọc đa tầng, gạch chân câu nghi AI, tô đậm từ nối sáo rỗng và gợi ý sửa, thông báo minh bạch khi thiếu model).
    - `*_report.csv`: Bảng điểm chi tiết từng trang và từng đoạn (UTF-8 BOM mở trực tiếp trên Excel).
    - `*_report.json`: Dữ liệu kết quả có cấu trúc đầy đủ để tích hợp API/Web/LMS.
 
 ### Bảng mã màu trực quan
 
-| Màu | Ý nghĩa | Tiêu chí |
+| Màu | Ý nghĩa | Tiêu chí (preset `balanced`) |
 | --- | --- | --- |
-| 🔴 Đỏ nhạt | AI Mức cao | Điểm tổng hợp $\ge 75\%$ **VÀ** $\ge 2/3$ lớp AI cảnh báo |
-| 🟡 Vàng nhạt | AI Trung bình | Điểm tổng hợp $50\text{–}74.9\%$ **HOẶC** 1 lớp AI báo động mạnh |
-| 🟣 Tím nhạt | Copy nguyên văn | Khớp chuỗi trực tiếp từ Tầng 4A (`copydetect`) |
-| 🔵 Xanh dương nhạt | Paraphrase / Trùng ý | Độ tương đồng ngữ nghĩa `BAAI/bge-m3` $\ge 0.85$ |
-| 🟠 Cam nhạt | Trùng nguồn Internet | Khớp câu với kết quả DuckDuckGo / Wikipedia VN (kèm URL) |
+| 🔴 Đỏ nhạt | AI Mức cao | Xác suất AI của mô hình tổng hợp $\ge 85\%$ |
+| 🟡 Vàng nhạt | AI Trung bình | Xác suất AI $60\text{–}84.9\%$ |
+| 🟣 Tím nhạt | Copy nguyên văn | Khớp chuỗi trực tiếp từ Tầng 4A, hoặc ≥ 50% bigram nội dung trùng nguồn |
+| 🔵 Xanh dương nhạt | Viết lại / dịch lại nguồn | Cosine bge-m3 ≥ 0,85, hoặc ≥ 50% số câu khớp nguồn với tương đồng câu TB ≥ 0,74 (≥ 0,70 nếu đoạn và nguồn khác ngôn ngữ) |
+| 🟠 Cam nhạt | Trùng nguồn Internet | Trang nguồn từ DuckDuckGo / Wikipedia VN khớp sau xác minh (kèm URL) |
+
+Mức của **trang** là trung bình theo số từ của xác suất các đoạn; một đoạn đỏ chiếm từ 15% số từ của trang cũng đủ nâng trang lên vàng.
 
 ---
 
@@ -51,8 +57,8 @@ Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đ�
    https://colab.research.google.com/github/ngoctienz/pdf-ai-plagiarism-auditor/blob/main/notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb
    ```
 2. Chọn `Runtime -> Change runtime type -> T4 GPU`.
-3. Chạy **Bước 1** (tự động `git clone` repo này, cài đặt gói `pdf-ai-plagiarism-auditor` + `Binoculars`).
-4. Chạy **Bước 2** để tải PDF lên, chạy sàng lọc và tự động tải gói báo cáo `.zip`.
+3. Chạy **Bước 1** (tự động `git clone` repo này và cài gói `pdf-ai-plagiarism-auditor`).
+4. Chạy **Bước 2** để tải PDF lên, chạy sàng lọc và tự động tải gói báo cáo `.zip`. Muốn đối chiếu đạo văn với tài liệu tham khảo, nén các file `.pdf`/`.docx`/`.txt` thành một `.zip`, tải lên và điền thư mục đã giải nén vào `REF_DIR`.
 
 > **Khi deploy lên repo GitHub của riêng bạn:** chỉ cần thay `ngoctienz/pdf-ai-plagiarism-auditor` trong nút Open in Colab ở `README.md` và tham số `REPO_URL` tại Cell 1 của [notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb](notebooks/PDF_AI_Plagiarism_Auditor_Colab.ipynb) bằng `<username>/<repo-name>` của bạn.
 
@@ -83,23 +89,19 @@ pip install -e .
 
 # Hoặc cài đặt đầy đủ cho máy có GPU/PyTorch
 pip install -e ".[full]"
-
-# Cài thêm Binoculars (Lớp 1) không xung đột phiên bản phụ thuộc
-git clone https://github.com/ahans30/Binoculars.git
-pip install -e ./Binoculars --no-deps
 ```
 
 ### 2. Chạy qua dòng lệnh (CLI)
 
 ```bash
-# Kiểm tra AI 3 lớp + đạo văn đối chiếu tài liệu tham khảo (web check mặc định TẮT)
-pdf-auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra
+# Kiểm tra AI + đạo văn đối chiếu tài liệu tham khảo (web check mặc định TẮT)
+pdf-auditor --pdf path/to/report.pdf --ref-dir path/to/tai_lieu_mau --out-dir ./ket_qua_kiem_tra
 
 # Bật quét nguồn Internet (lưu ý: câu trích từ tài liệu sẽ được gửi tới DuckDuckGo/Wikipedia)
 pdf-auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra --web-check
 
 # Hoặc gọi qua module Python
-python -m pdf_auditor --pdf path/to/report.pdf --ref-dir ./tai_lieu_mau --out-dir ./ket_qua_kiem_tra
+python -m pdf_auditor --pdf path/to/report.pdf --out-dir ./ket_qua_kiem_tra
 
 # (Tùy chọn) OCR trang PDF scan — cần cài Tesseract kèm gói ngôn ngữ vie + eng
 pdf-auditor --pdf path/to/scan.pdf --out-dir ./ket_qua_kiem_tra --ocr
@@ -130,32 +132,27 @@ print(result["html_report"])
 
 Ba preset trong `AuditConfig.sensitivity` (giá trị tùy chỉnh tường minh luôn được ưu tiên):
 
-| Preset | Mục tiêu | Thay đổi so với `balanced` |
-| --- | --- | --- |
-| `strict` | Giảm dương tính giả | `ai_high_threshold=80`, `ai_medium_threshold=62`, `shrinkage_k=60` |
-| `balanced` | Mặc định hiện hành | `ai_high_threshold=75`, `ai_medium_threshold=50`, `shrinkage_k=25`, soi câu từ 45%, đoạn tin cậy thấp chỉ lên **vàng** |
-| `screening` | Tăng độ nhạy sàng lọc | `ai_medium_threshold=45`, `shrinkage_k=15`, soi câu từ 40%, đoạn tin cậy thấp (<40 từ/bullet) chỉ được lên **vàng**, không bao giờ lên đỏ |
+| Preset | Mục tiêu | Ngưỡng đỏ / vàng | Soi cấp câu từ | Đoạn tin cậy thấp (< 40 từ, nhiều số liệu) |
+| --- | --- | --- | --- | --- |
+| `strict` | Giảm dương tính giả | 92 / 70 | 70% | không được lên vàng |
+| `balanced` | Mặc định | 85 / 60 | 55% | tối đa vàng, không bao giờ đỏ |
+| `screening` | Tăng độ nhạy sàng lọc | 80 / 45 | 45% | tối đa vàng, không bao giờ đỏ |
 
 ```bash
-# Chế độ ưu tiên độ nhạy khi rà soát thủ công toàn bộ tài liệu
-pdf-auditor --pdf report.pdf --out-dir ./ket_qua --sensitivity screening
-
-# Chế độ thận trọng khi chỉ muốn cảnh báo chắc chắn
-pdf-auditor --pdf report.pdf --out-dir ./ket_qua --sensitivity strict
+pdf-auditor --pdf report.pdf --out-dir ./ket_qua --sensitivity screening   # rà soát thủ công toàn bộ tài liệu
+pdf-auditor --pdf report.pdf --out-dir ./ket_qua --sensitivity strict      # chỉ cần cảnh báo chắc chắn
 ```
 
-Muốn cập nhật `midpoint/slope`, `shrinkage_k`, trọng số Ensemble bằng số đo thật (không đoán tay):
+Hệ số mô hình chấm (`src/pdf_auditor/ai_detectors/coefficients.py`) gắn với đúng cặp model mặc định. Khi đổi model chấm, chạy môi trường khác Colab T4, hoặc muốn dùng số đo của riêng mình:
 
 ```bash
-# 1) Chạy trên Colab GPU để xuất điểm thô từng lớp
-python benchmarks/benchmark.py --source iccsies --scorer ensemble \
-  --dump-scores benchmarks/scores_iccsies_neural.jsonl --out benchmarks/results_iccsies_ensemble.json
-# 2) Fit hiệu chuẩn + trọng số ngoại tuyến (không cần GPU)
-python benchmarks/fit_calibration.py --scores benchmarks/scores_iccsies_neural.jsonl \
-  --out benchmarks/calibration_fit.json
-```
+# Tự hiệu chuẩn thang điểm lúc chạy trên mẫu tin tức có nhãn (cần mạng, ~2 phút trên T4)
+pdf-auditor --pdf report.pdf --bino-observer Qwen/Qwen2.5-3B --bino-performer Qwen/Qwen2.5-3B-Instruct --auto-calibrate
 
-> Script in ra `drop_in_snippet` gồm `midpoint/slope/shrinkage_k` và trọng số Ensemble gợi ý để cập nhật `models.py`, kèm so sánh AUROC/PR-AUC/log-loss trên tập holdout giữa pipeline mặc định và pipeline đã fit.
+# Hoặc khớp lại toàn bộ hệ số từ tín hiệu đã đo (xem benchmarks/README.md):
+python benchmarks/fit_ai_model.py --data benchmarks/data/signals_ai_vietnamese.jsonl \
+    --write-coefficients src/pdf_auditor/ai_detectors/coefficients.py
+```
 
 ### Tham số CLI chính
 
@@ -165,16 +162,19 @@ python benchmarks/fit_calibration.py --scores benchmarks/scores_iccsies_neural.j
 | `--ref-dir` | `None` | Thư mục chứa file `.pdf`/`.docx`/`.txt` tham khảo (để trống = đối chiếu nội bộ) |
 | `--out-dir` | *(cùng file PDF)* | Thư mục lưu PDF tô màu, HTML Dashboard, CSV và JSON |
 | `--min-words` | `40` | Số từ tối thiểu của mỗi đoạn văn hợp lệ |
-| `--semantic-threshold` | `0.85` | Ngưỡng Cosine BGE-M3 để gắn cờ Paraphrase |
+| `--semantic-threshold` | `0.85` | Cosine bge-m3 để ghi nhận viết lại nguồn không cần khớp câu (các cặp ≥ 0,65 vẫn được xác minh cấp câu) |
 | `--web-max-queries` | `25` | Số câu đại diện tối đa quét nguồn Internet (Tầng 4C) |
+| `--web-fetch-pages` | `3` | Số trang nguồn tải đầy đủ để xác minh mỗi truy vấn |
 | `--web-check` / `--no-web-check` | `False` (tắt) | Bật/tắt quét nguồn Internet — mặc định tắt vì lý do riêng tư |
 | `--no-exclude-quotes` | `False` | Không loại trừ trích dẫn trong ngoặc kép |
 | `--no-exclude-references` | `False` | Không loại trừ mục Tài liệu tham khảo / Phụ lục |
 | `--no-sentence-drilldown` | `False` | Tắt soi chi tiết cấp câu cho đoạn nghi AI |
-| `--sensitivity` | `balanced` | Preset độ nhạy: `strict` (giảm dương tính giả) / `balanced` / `screening` (ưu tiên độ nhạy sàng lọc) |
-| `--window-agg` | `mean` | Gộp điểm Fast-DetectGPT qua các cửa sổ 128 token (`mean` / `p75` / `max`) |
-| `--drilldown-min-prob` | theo preset (balanced `45`, screening `40`, strict `55`) | Ngưỡng nghi AI (%) để bật soi chi tiết cấp câu |
-| `--sentence-signal` / `--no-sentence-signal` | `False` | Tín hiệu cấp câu thử nghiệm: nâng đoạn trộn người+AI lên mức vàng (không bao giờ lên đỏ) |
+| `--sensitivity` | `balanced` | Preset độ nhạy: `strict` / `balanced` / `screening` |
+| `--ai-high` / `--ai-medium` | theo preset | Ghi đè ngưỡng đỏ / vàng (xác suất AI % của mô hình tổng hợp) |
+| `--drilldown-min-prob` | theo preset (balanced `55`) | Ngưỡng nghi AI (%) để bật soi chi tiết cấp câu |
+| `--bino-observer` / `--bino-performer` | Qwen2.5-1.5B (+Instruct) | Đổi cặp model chấm (kèm `--auto-calibrate`, tốt nhất là khớp lại hệ số) |
+| `--fd-model` | SeaLLMs-v3-1.5B | Model chấm phụ Fast-DetectGPT; `none` để tắt (tiết kiệm ~3GB VRAM) |
+| `--auto-calibrate` / `--no-auto-calibrate` | tắt | Tự hiệu chuẩn thang điểm trên mẫu tin tức có nhãn lúc chạy |
 | `--ocr` | `False` | Bật OCR (Tesseract `vie+eng`) cho trang PDF dạng ảnh scan |
 | `--device` | `auto` | Thiết bị chạy mô hình (`auto`, `cuda`, `cpu`) |
 | `--skip-ai` / `--skip-plagiarism` | `False` | Bỏ qua riêng nhánh AI hoặc nhánh Đạo văn |
@@ -199,20 +199,28 @@ pdf-ai-plagiarism-auditor/
 │   ├── runtime.py                             # Quản lý GPU/VRAM & bảo vệ HF cache cục bộ
 │   ├── text_utils.py                          # Chuẩn hóa văn bản, che trích dẫn, lọc nhiễu
 │   ├── extractor.py                           # Module 1: Trích xuất PDF thông minh (PyMuPDF, OCR tùy chọn)
-│   ├── ai_detectors/                          # Module 2: Phát hiện AI 3 lớp
-│   │   ├── calibration.py                     # Hiệu chuẩn xác suất & biểu quyết Ensemble
-│   │   ├── binoculars_layer.py                # Lớp 1: Binoculars (Qwen2.5-1.5B fp16)
-│   │   ├── fastdetect_layer.py                # Lớp 2: Fast-DetectGPT 128-token + soi cấp câu
-│   │   ├── stylometry_layer.py                # Lớp 3: Stylometry tiếng Việt (pyvi) + gợi ý sửa
-│   │   └── ensemble.py                        # Điều phối 3 lớp AI & tổng hợp cấp trang
+│   ├── ai_detectors/                          # Module 2: Phát hiện AI
+│   │   ├── neural.py                          # Một lượt forward cho Binoculars + Fast-DetectGPT + soi cấp câu
+│   │   ├── binoculars_layer.py                # Nạp model ngôn ngữ fp16 và công thức Binoculars
+│   │   ├── fastdetect_layer.py                # Fast-DetectGPT chuẩn hóa cửa sổ 128 token
+│   │   ├── stylometry_layer.py                # Stylometry tiếng Việt (pyvi) + gợi ý sửa
+│   │   ├── scorer.py                          # Mô hình chấm tổng hợp (6 bộ theo phạm vi tín hiệu)
+│   │   ├── coefficients.py                    # Hệ số đã khớp (TỰ SINH bởi benchmarks/fit_ai_model.py)
+│   │   ├── ensemble.py                        # Dựng đoạn/khối ngữ cảnh, điều phối, tổng hợp cấp trang
+│   │   ├── calibration.py                     # Quy đổi điểm thô từng tín hiệu sang xác suất hiển thị
+│   │   ├── autocalibrate.py                   # Tự hiệu chuẩn thang điểm lúc chạy
+│   │   └── metrics.py                         # AUROC / TPR / FPR dùng chung cho benchmark
 │   ├── plagiarism/                            # Module 3: Đạo văn 3 tầng
 │   │   ├── verbatim.py                        # Tầng 4A: CopyDetect & Winnowing dự phòng
-│   │   ├── semantic.py                        # Tầng 4B: BGE-M3 ngữ nghĩa & TF-IDF dự phòng
+│   │   ├── semantic.py                        # Tầng 4B: sàng lọc bge-m3 rồi xác minh
+│   │   ├── verification.py                    # Quy tắc quyết định sao chép / viết lại (dùng chung 4B, 4C)
+│   │   ├── evidence.py                        # Bằng chứng bề mặt: bigram nội dung, chuỗi trùng
+│   │   ├── embedder.py                        # Bộ nhúng dùng chung (bge-m3, dự phòng TF-IDF)
 │   │   ├── web.py                             # Tầng 4C: DuckDuckGo (ddgs) + Wikipedia VN
 │   │   └── __init__.py                        # Điều phối 3 tầng đạo văn
 │   ├── annotator.py                           # Module 4: Tô sáng 5 màu trực tiếp lên PDF
 │   ├── reporting/                             # Module 5: Xuất báo cáo
-│   │   ├── summary.py                         # Tính chỉ số KPI tổng quan (`AuditSummary`)
+│   │   ├── summary.py                         # Tính chỉ số KPI tổng quan + đánh giá toàn tài liệu
 │   │   ├── csv_report.py                      # Xuất bảng điểm CSV (UTF-8 BOM)
 │   │   ├── json_report.py                     # Xuất dữ liệu có cấu trúc JSON
 │   │   ├── assets.py                          # CSS & JavaScript tách riêng của Dashboard
@@ -220,7 +228,7 @@ pdf-ai-plagiarism-auditor/
 │   ├── pipeline.py                            # Điều phối trọn gói 5 module (hỗ trợ progress callback)
 │   └── cli.py                                 # Phân tích tham số & điểm khởi chạy CLI
 ├── tests/                                     # Bộ kiểm thử tự động (pytest)
-├── benchmarks/                                # Đo độ chính xác & dữ liệu hiệu chuẩn ngưỡng
+├── benchmarks/                                # Đo độ chính xác & khớp hệ số
 ├── pyproject.toml                             # Cấu hình đóng gói PEP 621 & entry point
 ├── requirements.txt                           # Danh sách thư viện đầy đủ
 ├── CONTRIBUTING.md                            # Hướng dẫn đóng góp & phát triển mở rộng
@@ -237,7 +245,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-Bộ test hiện tại kiểm chứng logic loại trừ trích dẫn, ensemble, stylometry, đạo văn dự phòng (Winnowing/TF-IDF), báo cáo và pipeline ở chế độ mock. Các đường chạy model thật (Binoculars, Fast-DetectGPT, BGE-M3, copydetect) và quét web **chưa** được bao phủ bởi CI — cần kiểm chứng thủ công trên GPU/Colab trước khi dựa vào kết quả.
+Bộ test (97 bài) chạy CPU ở chế độ mock, không tải model: dựng khối ngữ cảnh, mô hình chấm và hệ số giao kèm, quy tắc xác minh đạo văn (kể cả bản dịch), Fast-DetectGPT từ thống kê token, trích đoạn trang nguồn web, loại trừ trích dẫn, stylometry, đạo văn dự phòng (Winnowing/TF-IDF), báo cáo và pipeline. Các đường chạy model thật (Binoculars, Fast-DetectGPT, BGE-M3, copydetect) và quét web **không** được CI bao phủ — cần kiểm chứng trên GPU/Colab trước khi dựa vào kết quả (kết quả lần kiểm chứng gần nhất: [benchmarks/README.md](benchmarks/README.md)).
 
 ---
 
@@ -248,40 +256,48 @@ Bộ test hiện tại kiểm chứng logic loại trừ trích dẫn, ensemble,
 
 ## Độ chính xác & benchmark
 
-Các cơ chế giảm sai số hiện có:
+Mọi con số dưới đây là **kiểm chứng chéo 5-fold theo tài liệu nguồn** (mọi biến thể của cùng một đoạn gốc nằm cùng một fold), ngưỡng mặc định `balanced` (đỏ ≥ 85%, vàng ≥ 60%). Chi tiết cách đo và cách tái lập: [benchmarks/README.md](benchmarks/README.md).
 
-- **Chuẩn hóa Unicode NFC** (dấu tiếng Việt dạng tổ hợp trong PDF), ligature và ký tự zero-width trước mọi lớp chấm; che trích dẫn, tham chiếu `[1]`, URL/DOI.
-- **Cửa sổ ngữ cảnh ~170 từ** cho lớp neural: đoạn ngắn được ghép đoạn kề cùng trang thay vì chấm riêng lẻ đầy nhiễu; xác suất neural được kéo về trung tính khi văn ngắn (hiệu chuẩn theo độ dài).
-- **Độ tin cậy/abstain:** đoạn quá ngắn hoặc nhiều số liệu/công thức bị đánh dấu độ tin cậy thấp và không gắn cờ đỏ.
-- **Stylometry hiệu chuẩn lại trên dữ liệu thật (13 đặc trưng):** mô hình logistic (không dùng độ dài văn bản làm đặc trưng) huấn luyện trên ~3.000 bài/lớp của ICCIES-2025, trộn theo độ dài với heuristic cũ (từ ~220 từ dùng hoàn toàn logistic); ngưỡng vote lớp nâng từ 65 lên **70** để giữ FPR thấp.
-- **Đạo văn:** chunk tham chiếu/đích dạng cửa sổ chồng lấp ~100 từ, ngưỡng riêng cho TF-IDF dự phòng, đối chiếu nguyên văn bỏ qua khác biệt dấu câu, độ khớp web tính theo chuỗi từ liên tiếp.
-- **Preset độ nhạy** (`--sensitivity strict|balanced|screening`), cờ `--window-agg mean|p75|max` cho Fast-DetectGPT và thống kê cấp câu (xem mục Chế độ độ nhạy).
+**Phát hiện AI — 2.890 đoạn** (1.315 đoạn tin tức ICCIES-2025; 1.575 đoạn luận văn: 345 đoạn người viết thu thập trên GitHub + bản AI viết mới và bản AI viết lại đúng đoạn đó bởi Qwen2.5-3B-Instruct, Qwen2.5-1.5B-Instruct, Phi-4-mini-instruct):
 
-Số đo hiện có (riêng lớp stylometry, miền tin tức, mẫu ICCIES-2025 500 bài 200–400 từ **khác** mẫu huấn luyện; `benchmarks/results_iccsies_stylometry.json`):
+| Lớp văn bản | AUROC | Đỏ | Bị gắn cờ (đỏ + vàng) |
+| --- | --- | --- | --- |
+| AI viết mới — Qwen-3B / Qwen-1.5B / Phi-4-mini | 0,994 / 0,999 / 0,990 | 94% / 98% / 92% | 99% / 100% / 98% |
+| Tin tức AI (ICCIES: GPT-4o mini, Gemini Flash, Llama 3.3, DeepSeek) | 0,965 | 74% | 87% |
+| **AI viết lại đoạn người** — Qwen-1.5B / Phi-4-mini / Qwen-3B | 0,928 / 0,853 / 0,852 | 45% / 33% / 22% | **69% / 56% / 53%** |
+| Người viết — tin tức | — | 0,0% | 1,3% |
+| Người viết — luận văn | — | 1,2% | 7,5% |
 
-- **AUROC test 0,9486** (CI 95% bootstrap: 0,9163–0,9750); **PR-AUC test 0,9472**; **ECE 0,0297** / Brier 0,0867.
-- Tại ngưỡng 75: bắt được **78,4%** bài AI với **5,6%** bài người bị gắn cờ nhầm; ngưỡng chọn theo FPR mục tiêu 1% (82,1) đạt TPR 72,8% / FPR 3,2% trên test (FPR mục tiêu tính trên tập hiệu chuẩn).
-- Bản trước khi huấn luyện lại (6 đặc trưng, ngưỡng 65): AUROC test 0,9106, TPR 61,6% / FPR 2,4%, ECE 0,0903.
-- Trên mẫu kiểm tra lớn hơn 2.000 bài (1.000/lớp, lấy từ các đoạn khác của ICCIES): AUROC 0,9393, ECE 0,031 → kết luận tương đương.
-- Lưu ý lát cắt độ dài: bucket `120-250 từ` chỉ có 1 bài AI (bài AI của ICCIES dài hơn một cách hệ thống) nên bị đánh dấu `reliable=false`; không đọc AUROC của lát cắt này.
+- Trên cùng tập tin tức, pipeline trước đó (ensemble 3 lớp, trọng số cố định) chỉ bắt đỏ 25% văn AI với 9,5% văn người bị gắn cờ.
+- Chỉ riêng đoạn (không có khối ngữ cảnh) AUROC toàn tập là 0,86; chỉ riêng khối ngữ cảnh là 0,92; gộp cả hai là 0,93 — trong đó lớp "viết lại" kéo xuống chủ yếu vì nội dung là của người (số liệu, thuật ngữ).
+- **Cấp tài liệu** (tài liệu có ≥ 3 đoạn được chấm): tài liệu do AI viết → 100% lên cảnh báo (93–100% đỏ); tài liệu bị AI viết lại toàn bộ → 71–86% lên cảnh báo; tài liệu người viết → 2–3% lên cảnh báo, 0% đỏ.
+- Văn người bị gắn cờ nhiều nhất là lời cảm ơn văn mẫu, văn dịch máy móc và danh sách số — pipeline đã loại trang lời cảm ơn/cam đoan ở đầu tài liệu.
 
-Đây **không phải** độ chính xác toàn hệ thống và không suy ra cho luận văn. Chạy lại benchmark hoặc đo trên dữ liệu miền đích:
+**Đạo văn ngữ nghĩa — 7.888 cặp (đoạn kiểm tra, nguồn)** cùng miền luận văn:
+
+- Bắt bản AI viết lại nguồn: **97–99%** (Qwen-3B 99,1%, Qwen-1.5B 97,2%, Phi-4-mini 99,1%); chỉ dùng `cosine ≥ 0,85` như trước là 86–97%.
+- Bắt được cả bản dịch sang tiếng Anh (gần như không trùng từ, cosine chỉ 0,78–0,84) nhờ bằng chứng khớp cấp câu.
+- Quét web miễn phí chỉ tìm được một phần (trên mẫu thử: 1/3 đoạn chép từ Wikipedia VN bị bắt, kèm URL nguồn): DuckDuckGo hay chặn IP datacenter, nên có API key Serper/Brave sẽ đầy đủ hơn.
+- Văn người so với tài liệu khác: 3,8% bị gắn cờ; kiểm tay 13 trường hợp thì 11 là **trùng lặp thật** (cùng một bài viết xuất hiện trong 2 repo), 2 còn lại là lời cảm ơn văn mẫu.
+- So sánh cặp model chấm: Qwen2.5-3B không tốt hơn Qwen2.5-1.5B trên tập này nên giữ model nhỏ (nhanh và tốn ít VRAM hơn).
+
+**Giới hạn cần biết:** văn người được AI viết lại nhẹ hoặc AI viết xong người chỉnh kỹ vẫn có thể lọt; văn dịch, văn kỹ thuật nhiều thuật ngữ có thể bị gắn cờ nhầm; mọi số đo mới chỉ trên 3 họ model sinh (Qwen, Phi, và các model của ICCIES) — chưa đo với các model kín mới nhất (GPT-5, Claude, Gemini).
+
+Chạy lại benchmark hoặc đo trên dữ liệu của bạn:
 
 ```bash
-# Baseline stylometry trên ICCIES (tự tải mẫu, có retry/backoff)
+# Chấm tín hiệu neural trên Colab GPU và xuất điểm thô từng đoạn/khối
+python benchmarks/benchmark.py --source iccsies --scorer ensemble --dump-scores signals_iccsies.jsonl
+
+# Khớp lại hệ số từ đúng file tín hiệu đã đo (2.890 đoạn; chỉ chứa số, không có văn bản gốc; không cần GPU)
+# -> sinh lại y hệt coefficients.py hiện tại
+python benchmarks/fit_ai_model.py --data benchmarks/data/signals_ai_vietnamese.jsonl \
+    --out benchmarks/data/fit_report_ai_model.json --write-coefficients src/pdf_auditor/ai_detectors/coefficients.py
+
+# Baseline stylometry trên ICCIES (không cần GPU)
 python benchmarks/benchmark.py --source iccsies --scorer stylometry \
     --bootstrap 300 --out benchmarks/results_iccsies_stylometry.json
-
-# Chấm điểm thô 2 lớp neural trên Colab GPU rồi fit hiệu chuẩn/trọng số ngoại tuyến
-python benchmarks/benchmark.py --source iccsies --scorer ensemble \
-    --dump-scores benchmarks/scores_iccsies_neural.jsonl --out benchmarks/results_iccsies_ensemble.json
-python benchmarks/fit_calibration.py --scores benchmarks/scores_iccsies_neural.jsonl
-
-# Huấn luyện lại hệ số stylometry (dùng tập nhãn miền đích)
-python benchmarks/train_stylometry.py --data benchmarks/domain_thesis.jsonl
 
 # Benchmark tầng đạo văn trên cặp câu/đoạn có nhãn
 python benchmarks/benchmark_plagiarism.py --data benchmarks/plagiarism_seed_pairs.jsonl --engine tfidf
 ```
-
-Mẫu thu thập tập nhãn miền đích: `benchmarks/domain_dataset_template.jsonl`. Chi tiết nguồn dữ liệu, ý nghĩa từng chỉ số và quy tắc đổi ngưỡng: [benchmarks/README.md](benchmarks/README.md).

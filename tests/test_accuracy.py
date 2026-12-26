@@ -1,21 +1,26 @@
-"""Kiểm thử các cải tiến độ chính xác v3.1.0."""
+"""Kiểm thử các cải tiến độ chính xác: chấm AI, xác minh đạo văn ngữ nghĩa, trích xuất."""
 
 import unicodedata
 
 import pymupdf as fitz
 
-from pdf_auditor.ai_detectors import (
-    binoculars_score_to_prob,
-    compute_ensemble_from_probs,
-    compute_ensemble_metrics,
-    compute_stylometry_vn,
-    fastdetect_score_to_prob,
-)
+from pdf_auditor.ai_detectors import compute_stylometry_vn
 from pdf_auditor.ai_detectors.ensemble import run_ai_detectors
 from pdf_auditor.cli import parse_args
 from pdf_auditor.extractor import extract_pdf
 from pdf_auditor.models import AuditConfig, PageResult, ParagraphResult
+from pdf_auditor.plagiarism.evidence import content_tokens
 from pdf_auditor.plagiarism.semantic import run_semantic_bge_layer
+from pdf_auditor.plagiarism.verification import (
+    KIND_REWRITE,
+    KIND_VERBATIM,
+    PairEvidence,
+    classify,
+    is_cross_lingual,
+    lexical_evidence,
+    split_content_sentences,
+    vietnamese_diacritic_ratio,
+)
 from pdf_auditor.plagiarism.verbatim import read_reference_file, winnowing_fallback_compare
 from pdf_auditor.plagiarism.web import compute_sentence_snippet_similarity, select_web_query_candidates
 from pdf_auditor.text_utils import analysis_text, normalize_unicode, text_confidence
@@ -35,6 +40,11 @@ HUMAN_LONG = (
     "tiếng rồi mới chạy tiếp được lô hàng đầu tiên. Đến trưa thì xong hai phần ba "
     "kế hoạch. Chiều nay còn phải giao 40 chi tiết cho khách ở KCN Tràng Duệ, "
     "xe tải hẹn bốn giờ rưỡi qua lấy. Nếu máy lại kẹt thì chắc phải gọi thợ ngoài."
+)
+REF_TEXT = (
+    "Chương trình đào tạo kỹ năng số cho giáo viên tiểu học được triển khai tại "
+    "ba tỉnh miền núi phía Bắc trong năm học vừa qua với sự tham gia của hơn "
+    "hai nghìn học viên đến từ các trường vùng sâu vùng xa."
 )
 
 
@@ -72,13 +82,6 @@ def test_text_confidence_levels():
     assert text_confidence(numeric)[0] == "low"
 
 
-def test_length_shrinkage_pulls_neural_prob_to_neutral():
-    cfg = AuditConfig(pdf_path="x.pdf")
-    _, _, ens_short, *_ = compute_ensemble_metrics(0.80, 2.6, 70.0, cfg, effective_words=40)
-    _, _, ens_long, *_ = compute_ensemble_metrics(0.80, 2.6, 70.0, cfg, effective_words=400)
-    assert ens_short < ens_long
-
-
 def test_short_ai_paragraph_not_red_flagged_but_long_is():
     short = _page([AI_LONG.split(". ")[0] + ". " + AI_LONG.split(". ")[1] + "."])
     run_ai_detectors([short], AuditConfig(pdf_path="x.pdf", mock_ai=True))
@@ -89,6 +92,15 @@ def test_short_ai_paragraph_not_red_flagged_but_long_is():
     run_ai_detectors([long_page], AuditConfig(pdf_path="x.pdf", mock_ai=True))
     assert long_page.paragraphs[0].ai_level == "high"
     assert long_page.paragraphs[0].confidence in ("medium", "high")
+    assert long_page.paragraphs[0].context_word_count == 2 * len(AI_LONG.split())
+
+
+def test_mock_mode_marks_pattern_and_page_level():
+    page = _page([AI_LONG])
+    run_ai_detectors([page], AuditConfig(pdf_path="x.pdf", mock_ai=True))
+    assert page.paragraphs[0].ai_level == "high"
+    assert page.paragraphs[0].ai_pattern == "mock"
+    assert page.ai_level == "high"
 
 
 def test_stylometry_long_ai_scores_higher_than_human():
@@ -105,24 +117,19 @@ def test_winnowing_ignores_punctuation_changes():
     assert pct > 60 and spans_a
 
 
-def test_semantic_tfidf_threshold_catches_paraphrase():
-    ref_text = (
-        "Chương trình đào tạo kỹ năng số cho giáo viên tiểu học được triển khai tại "
-        "ba tỉnh miền núi phía Bắc trong năm học vừa qua với sự tham gia của hơn "
-        "hai nghìn học viên đến từ các trường vùng sâu vùng xa."
-    )
-    target = (
-        "Khóa bồi dưỡng năng lực công nghệ cho thầy cô cấp một đã diễn ra ở ba tỉnh "
-        "miền núi phía Bắc suốt năm học trước, thu hút trên hai nghìn giáo viên từ "
-        "những trường thuộc khu vực vùng sâu vùng xa tham dự đầy đủ."
-    )
-    page = _page([target])
+def test_semantic_fallback_flags_copy_but_not_unrelated_text():
     cfg = AuditConfig(pdf_path="x.pdf", mock_ai=True)
-    engine = run_semantic_bge_layer([page], "external", [{"label": "ref.txt", "text": ref_text}], cfg)
+    lightly_edited = REF_TEXT.replace("được triển khai tại", "được tổ chức ở") + " Đây là câu bổ sung của người viết."
+    page = _page([lightly_edited])
+    engine = run_semantic_bge_layer([page], "external", [{"label": "ref.txt", "text": REF_TEXT}], cfg)
     assert engine.startswith("tfidf")
-    # TF-IDF chỉ là dự phòng từ vựng: paraphrase đồng nghĩa cho tín hiệu
-    # vừa phải (~28%) so với văn không liên quan (~5%); BGE-M3 là engine chính.
-    assert page.paragraphs[0].semantic_max_pct > 25
+    assert page.paragraphs[0].is_paraphrased
+    assert page.paragraphs[0].semantic_matches[0].evidence
+
+    unrelated = _page([HUMAN_LONG])
+    run_semantic_bge_layer([unrelated], "external", [{"label": "ref.txt", "text": REF_TEXT}], cfg)
+    assert not unrelated.paragraphs[0].is_paraphrased
+    assert unrelated.paragraphs[0].semantic_max_pct == 0.0
 
 
 def test_reference_chunks_are_overlapping_windows(tmp_path):
@@ -144,29 +151,6 @@ def test_web_similarity_sequence_beats_bag_of_words():
     assert sim_exact > sim_shuffled + 15
 
 
-def test_zero_effective_words_shrinks_neural_probs_to_neutral():
-    cfg = AuditConfig(pdf_path="x.pdf")
-    bino, fd, ens, _votes, _active, level = compute_ensemble_metrics(0.75, 2.8, 99.0, cfg, effective_words=0)
-    assert bino == 50.0 and fd == 50.0
-    assert ens < 60.0
-    assert level != "high"
-
-
-def test_ensemble_from_probs_matches_metrics_without_shrinkage():
-    cfg = AuditConfig(pdf_path="x.pdf")
-    via_raw = compute_ensemble_metrics(0.75, 2.8, 82.0, cfg, effective_words=500)
-    via_probs = compute_ensemble_from_probs(
-        binoculars_score_to_prob(0.75), fastdetect_score_to_prob(2.8), 82.0, cfg
-    )
-    assert via_raw == via_probs
-
-
-def test_stylometry_strong_alone_does_not_force_medium():
-    cfg = AuditConfig(pdf_path="x.pdf")
-    *_, level = compute_ensemble_metrics(1.2, 0.1, 99.0, cfg)
-    assert level == "low"
-
-
 def test_page_score_is_weighted_average_of_paragraph_probs():
     short_ai = (
         "Trong bối cảnh chuyển đổi số, giải pháp tối ưu đóng vai trò quan trọng. "
@@ -176,23 +160,86 @@ def test_page_score_is_weighted_average_of_paragraph_probs():
     page = _page([short_ai, short_ai.replace("năng suất", "chất lượng")])
     run_ai_detectors([page], AuditConfig(pdf_path="x.pdf", mock_ai=True))
     max_para = max(p.ensemble_ai_prob for p in page.paragraphs)
-    # Trang không được "thổi phồng" cao hơn mọi đoạn con sau khi đoạn ngắn bị shrinkage.
+    # Trang là trung bình theo từ của các đoạn: không cao hơn mọi đoạn con.
     assert page.ensemble_ai_prob <= max_para + 0.2
-    assert page.ai_level == "medium"  # đoạn ngắn tin cậy thấp: tối đa vàng ở balanced
+    assert page.ai_level == "high" and page.model_votes == 2 and page.active_models == 2
+
+    # Đoạn dưới 40 từ -> tin cậy thấp: đoạn và trang chỉ lên tối đa vàng (không bao giờ đỏ)
+    tiny = _page([short_ai.split(". ")[0] + "."])
+    run_ai_detectors([tiny], AuditConfig(pdf_path="x.pdf", mock_ai=True))
+    assert tiny.paragraphs[0].confidence == "low" and tiny.paragraphs[0].ai_level == "medium"
+    assert tiny.ai_level == "medium"
 
 
-def test_semantic_keeps_paraphrase_signal_on_verbatim_paragraph():
-    ref_text = (
-        "Chương trình đào tạo kỹ năng số cho giáo viên tiểu học được triển khai tại "
-        "ba tỉnh miền núi phía Bắc trong năm học vừa qua với sự tham gia của hơn "
-        "hai nghìn học viên đến từ các trường vùng sâu vùng xa."
-    )
-    page = _page([ref_text])
+def test_semantic_keeps_signal_on_verbatim_paragraph():
+    page = _page([REF_TEXT])
     para = page.paragraphs[0]
     para.is_plagiarized = True
     cfg = AuditConfig(pdf_path="x.pdf", mock_ai=True)
-    run_semantic_bge_layer([page], "external", [{"label": "ref.txt", "text": ref_text}], cfg)
+    run_semantic_bge_layer([page], "external", [{"label": "ref.txt", "text": REF_TEXT}], cfg)
     assert para.is_paraphrased
+    assert "nguyên văn" in para.semantic_matches[0].evidence
+
+
+def test_self_semantic_check_maps_windows_back_to_paragraphs():
+    # Đoạn dài > 140 từ bị chia thành nhiều cửa sổ: chế độ NỘI BỘ phải quy cửa sổ về đúng đoạn
+    # (hồi quy IndexError: dùng chỉ số cửa sổ để truy cập danh sách đoạn).
+    long_a = " ".join(f"Đoạn kiểm tra thứ {i} mô tả quy trình kiểm thử phần mềm ở xưởng sản xuất." for i in range(14))
+    filler = " ".join(f"Nội dung khác số {i} nói về thời tiết và giao thông trong tuần." for i in range(12))
+    other = " ".join(f"Cuộc thi marathon thứ {i} được tổ chức tại thành phố vào tháng Ba." for i in range(12))
+    pages = [
+        _page([long_a, filler], page_num=1),
+        _page([other, long_a.replace("phần mềm", "thiết bị")], page_num=2),
+    ]
+    run_semantic_bge_layer(pages, "self", [], AuditConfig(pdf_path="x.pdf", mock_ai=True))
+    assert pages[0].paragraphs[0].is_paraphrased and pages[1].paragraphs[1].is_paraphrased
+    # Đoạn khác hẳn nội dung không bị gắn cờ
+    assert not pages[0].paragraphs[1].is_paraphrased and not pages[1].paragraphs[0].is_paraphrased
+
+
+def test_verification_rules_separate_copy_rewrite_and_same_topic():
+    cfg = AuditConfig(pdf_path="x.pdf")
+    # Sao chép nguyên văn: trùng bigram cao, không cần cosine cao hay khớp cấp câu
+    verbatim = PairEvidence(cosine=0.80, bigram_pct=62.0, longest_run=14, matched_pct=70.0)
+    assert classify(verbatim, cfg)[0] == KIND_VERBATIM
+    # Viết lại nguồn: cosine rất cao là đủ (đo lường: đòi khớp câu chỉ làm bỏ sót đoạn 2-3 câu)
+    rewrite = PairEvidence(cosine=0.87, sentence_coverage=40.0, sentence_mean=0.80, bigram_pct=8.0)
+    assert classify(rewrite, cfg)[0] == KIND_REWRITE
+    assert "87%" in classify(rewrite, cfg)[1]
+    # Viết lại ở cosine trung bình nhưng đa số câu khớp dày
+    dense = PairEvidence(cosine=0.72, sentence_coverage=70.0, sentence_mean=0.84, bigram_pct=10.0)
+    assert classify(dense, cfg)[0] == KIND_REWRITE
+    # Bản dịch nặng: không trùng từ, cosine trung bình, nhưng từng câu vẫn khớp nguồn
+    translated = PairEvidence(cosine=0.78, sentence_coverage=100.0, sentence_mean=0.76, bigram_pct=0.0)
+    assert classify(translated, cfg)[0] == KIND_REWRITE
+    # Cùng chủ đề: cosine khá cao nhưng hầu hết câu không khớp, không trùng cụm từ -> không ghi nhận
+    assert classify(PairEvidence(cosine=0.82, sentence_coverage=30.0, sentence_mean=0.72, bigram_pct=9.0), cfg) == ("", "")
+    assert classify(PairEvidence(cosine=0.79, sentence_coverage=60.0, sentence_mean=0.70, bigram_pct=5.0), cfg) == ("", "")
+    # Đối chiếu cả trang web: cosine rất cao vẫn cần >= 50% câu khớp và tương đồng câu TB >= 0.76
+    assert classify(PairEvidence(cosine=0.86, sentence_coverage=20.0), cfg, page=True) == ("", "")
+    weak = PairEvidence(cosine=0.75, sentence_coverage=75.0, sentence_mean=0.75, bigram_pct=4.0)
+    assert classify(weak, cfg)[0] == KIND_REWRITE
+    assert classify(weak, cfg, page=True) == ("", "")
+    # Bản dịch sang ngôn ngữ khác: cosine câu-câu của bge-m3 thấp hơn hẳn nên có ngưỡng riêng (0,70)
+    assert vietnamese_diacritic_ratio(REF_TEXT) > 0.1
+    assert is_cross_lingual(REF_TEXT, "The programme trained primary school teachers in three northern provinces.")
+    assert not is_cross_lingual(REF_TEXT, REF_TEXT.replace("ba tỉnh", "năm tỉnh"))
+    translated_low = PairEvidence(cosine=0.79, sentence_coverage=75.0, sentence_mean=0.73, cross_lingual=True)
+    assert classify(translated_low, cfg)[0] == KIND_REWRITE
+    assert "bản dịch" in classify(translated_low, cfg)[1]
+    assert classify(PairEvidence(cosine=0.79, sentence_coverage=75.0, sentence_mean=0.73), cfg) == ("", "")
+
+
+def test_lexical_evidence_folds_diacritics():
+    with_diacritics = "Hệ thống quản lý kho hàng được triển khai tại ba xưởng của nhà máy."
+    without_diacritics = "He thong quan ly kho hang duoc trien khai tai ba xuong cua nha may."
+    bigram, longest, matched, pct = lexical_evidence(with_diacritics, without_diacritics)
+    assert longest == 15 and pct == 100.0 and bigram == 100.0
+    # "máy", "hệ" là từ khóa kỹ thuật, không bị coi là từ dừng (tránh đụng "may"/"he" tiếng Anh)
+    assert "may" in content_tokens("Hệ thống máy tính") and "he" in content_tokens("Hệ thống máy tính")
+    unrelated, longest_u, _, _ = lexical_evidence(with_diacritics, "Trời chiều nay mưa to lắm nên tổ nghỉ sớm.")
+    assert longest_u <= 2 and unrelated < 10.0
+    assert len(split_content_sentences(with_diacritics + " " + without_diacritics)) == 2
 
 
 def test_web_candidates_take_multiple_sentences_per_page_and_round_robin():
@@ -210,6 +257,21 @@ def test_web_candidates_take_multiple_sentences_per_page_and_round_robin():
     p1.paragraphs[1].text = p1.paragraphs[2].text
     cands2 = select_web_query_candidates([p1], max_queries=10)
     assert len(cands2) == 1 and cands2[0][0].para_index in (2, 3)
+
+
+def test_web_excerpt_handles_tuple_match_blocks():
+    # Hồi quy: trang nguồn có khối trùng thật thì tầng 4C crash vì _excerpt đọc khối như đối tượng .b/.size
+    from pdf_auditor.plagiarism.web import _excerpt, page_match_stats, tokens_with_spans
+
+    copied = "Hệ thống kiểm thử tự động giúp giảm thời gian rà soát tài liệu và nâng cao tính nhất quán."
+    page_text = "Giới thiệu chung về quy trình. " + copied + " Kết luận và hướng phát triển."
+    probe_toks, _ = tokens_with_spans(copied)
+    page_toks, page_spans = tokens_with_spans(page_text)
+    longest, matched, blocks = page_match_stats(probe_toks, page_toks)
+    assert longest >= 12 and blocks and isinstance(blocks[0], tuple)
+    excerpt = _excerpt(page_text, page_spans, blocks)
+    assert excerpt.startswith("Hệ thống kiểm thử") and "nhất quán" in excerpt
+    assert _excerpt(page_text, page_spans, [(0, 10_000, 5)]) == ""
 
 
 def test_ocr_flag_and_image_only_pdf_do_not_crash(tmp_path):

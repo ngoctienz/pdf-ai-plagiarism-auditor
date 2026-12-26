@@ -1,4 +1,4 @@
-"""Module 3: Điều phối hệ thống kiểm tra Đạo văn 3 tầng (4A CopyDetect + 4B BGE-M3 + 4C Web)."""
+"""Module 3: Điều phối hệ thống kiểm tra Đạo văn 3 tầng (4A CopyDetect + 4B Ngữ nghĩa + 4C Web)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from tqdm import tqdm
 
 from ..models import AuditConfig, PageResult, ParagraphResult
 from ..text_utils import mask_quoted_segments_same_len, normalize_unicode
+from .embedder import SemanticEmbedder
 from .semantic import run_semantic_bge_layer, tfidf_fallback_embeddings
 from .verbatim import (
     extract_spans_from_marked_text,
@@ -85,11 +86,16 @@ def run_plagiarism_check(
         if not ref_docs:
             raise ValueError("Không đọc được nội dung tham khảo đủ dài để đối chiếu; kiểm tra các file đầu vào.")
 
-    verbatim_engine = run_verbatim_plagiarism_layer(
-        valid_pages, page_texts_masked, page_para_spans, mode, ref_docs, config
-    )
-    semantic_engine = run_semantic_bge_layer(valid_pages, mode, all_ref_chunks, config)
-    web_engine = run_web_plagiarism_layer(valid_pages, config)
+    # Bộ nhúng ngữ nghĩa nạp MỘT lần, dùng chung cho Tầng 4B (đối chiếu tham khảo) và 4C (web).
+    embedder = SemanticEmbedder(config)
+    try:
+        verbatim_engine = run_verbatim_plagiarism_layer(
+            valid_pages, page_texts_masked, page_para_spans, mode, ref_docs, config
+        )
+        semantic_engine = run_semantic_bge_layer(valid_pages, mode, all_ref_chunks, config, embedder=embedder)
+        web_engine = run_web_plagiarism_layer(valid_pages, config, embedder=embedder)
+    finally:
+        embedder.release()
 
     return mode, verbatim_engine, semantic_engine, web_engine, len(ref_docs)
 

@@ -21,9 +21,20 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
     p.add_argument("--min-words", type=int, default=40, help="Số từ tối thiểu của mỗi đoạn văn hợp lệ.")
     p.add_argument("--noise-t", type=int, default=25, help="Ngưỡng k-gram noise_t cho CopyDetect.")
     p.add_argument("--guarantee-t", type=int, default=25, help="Ngưỡng guarantee_t cho CopyDetect.")
-    p.add_argument("--semantic-threshold", type=float, default=0.85, help="Ngưỡng Cosine BGE-M3 bắt Paraphrase.")
+    p.add_argument(
+        "--semantic-threshold",
+        type=float,
+        default=0.85,
+        help="Ngưỡng tương đồng bge-m3 để ghi nhận viết lại nguồn (các cặp cosine thấp hơn vẫn được xác minh cấp câu).",
+    )
     p.add_argument("--batch-size", type=int, default=8, help="Kích thước batch khi chạy embedding BGE-M3.")
     p.add_argument("--web-max-queries", type=int, default=25, help="Số câu tối đa quét nguồn Internet (Tầng 4C).")
+    p.add_argument(
+        "--web-fetch-pages",
+        type=int,
+        default=3,
+        help="Số trang nguồn tải đầy đủ để xác minh mỗi truy vấn web (mặc định 3).",
+    )
     p.add_argument(
         "--web-check",
         action=argparse.BooleanOptionalAction,
@@ -47,22 +58,50 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
         "screening (ưu tiên độ nhạy, hạ ngưỡng cảnh báo vàng, đoạn ngắn chỉ lên vàng).",
     )
     p.add_argument(
-        "--window-agg",
-        choices=["mean", "p75", "max"],
-        default="p75",
-        help="Cách gộp điểm Fast-DetectGPT qua các cửa sổ 128 token (mặc định p75, chống pha loãng đoạn trộn).",
+        "--ai-high",
+        type=float,
+        default=None,
+        help="Ghi đè ngưỡng đỏ: xác suất AI %% của mô hình tổng hợp (mặc định theo preset: balanced 85).",
+    )
+    p.add_argument(
+        "--ai-medium",
+        type=float,
+        default=None,
+        help="Ghi đè ngưỡng vàng (mặc định theo preset: balanced 60).",
     )
     p.add_argument(
         "--drilldown-min-prob",
         type=float,
         default=None,
-        help="Ngưỡng nghi AI (%%) để bật soi chi tiết cấp câu (mặc định theo preset: balanced 45, screening 40, strict 55).",
+        help="Ngưỡng xác suất AI (%%) để bật soi chi tiết cấp câu (mặc định theo preset: balanced 55).",
     )
     p.add_argument(
-        "--sentence-signal",
+        "--bino-observer",
+        default=None,
+        help="Đổi model base của cặp model chấm (mặc định Qwen/Qwen2.5-1.5B). Đổi model -> nên bật --auto-calibrate.",
+    )
+    p.add_argument(
+        "--bino-performer",
+        default=None,
+        help="Đổi model instruct của cặp model chấm (mặc định Qwen/Qwen2.5-1.5B-Instruct).",
+    )
+    p.add_argument(
+        "--fd-model",
+        default=None,
+        help="Model chấm phụ Fast-DetectGPT (mặc định SeaLLMs/SeaLLMs-v3-1.5B); 'none' để tắt (tiết kiệm ~3GB VRAM).",
+    )
+    p.add_argument(
+        "--auto-calibrate",
         action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Tín hiệu cấp câu nâng đoạn trộn người+AI lên mức vàng (mặc định bật, tắt bằng --no-sentence-signal)",
+        default=False,
+        help="Tự hiệu chuẩn thang điểm lúc chạy trên mẫu tin tức tiếng Việt có nhãn (cần mạng, ~2 phút trên T4). "
+        "Dùng khi đổi model chấm hoặc chạy trên môi trường khác Colab T4.",
+    )
+    p.add_argument(
+        "--calibration-per-class",
+        type=int,
+        default=60,
+        help="Số mẫu mỗi lớp (người/AI) cho tự hiệu chuẩn (mặc định 60).",
     )
     p.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="Thiết bị chạy mô hình.")
     p.add_argument("--skip-ai", action="store_true", help="Bỏ qua bước kiểm tra AI (chỉ chạy đạo văn).")
@@ -80,6 +119,10 @@ def _build_config(a: argparse.Namespace) -> AuditConfig:
     extra = {}
     if a.drilldown_min_prob is not None:
         extra["sentence_drilldown_min_prob"] = a.drilldown_min_prob
+    if a.ai_high is not None:
+        extra["ai_high_threshold"] = a.ai_high
+    if a.ai_medium is not None:
+        extra["ai_medium_threshold"] = a.ai_medium
     return AuditConfig(
         pdf_path=a.pdf,
         ref_dir=a.ref_dir,
@@ -90,14 +133,18 @@ def _build_config(a: argparse.Namespace) -> AuditConfig:
         semantic_threshold=a.semantic_threshold,
         batch_size=a.batch_size,
         web_max_queries=a.web_max_queries,
+        web_fetch_pages=a.web_fetch_pages,
         enable_web_check=a.web_check,
         exclude_quotes=not a.no_exclude_quotes,
         exclude_references=not a.no_exclude_references,
         enable_sentence_drilldown=not a.no_sentence_drilldown,
         enable_ocr=a.ocr,
         sensitivity=a.sensitivity,
-        fastdetect_window_agg=a.window_agg,
-        use_sentence_signal=a.sentence_signal,
+        bino_observer_model=a.bino_observer,
+        bino_performer_model=a.bino_performer,
+        fastdetect_model=a.fd_model,
+        auto_calibrate=a.auto_calibrate,
+        calibration_per_class=a.calibration_per_class,
         device=a.device,
         skip_ai=a.skip_ai,
         skip_plagiarism=a.skip_plagiarism,

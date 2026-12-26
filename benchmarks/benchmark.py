@@ -34,6 +34,15 @@ from typing import Dict, List, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+# Chỉ số và khớp sigmoid dùng chung với runtime (tự hiệu chuẩn) để benchmark và pipeline tính một cách.
+from pdf_auditor.ai_detectors.metrics import (  # noqa: E402
+    auroc,
+    average_precision,
+    fit_sigmoid_1d as _fit_sigmoid_1d,
+    metrics_at,
+    threshold_for_fpr,
+)
+
 Row = Dict[str, object]
 
 
@@ -124,54 +133,6 @@ def _fetch_json_with_retry(url: str, timeout: int = 120, retries: int = 8) -> Di
     raise last_err
 
 
-def _fit_sigmoid_1d(
-    raw_values: List[float],
-    labels: List[int],
-    higher_is_ai: bool = True,
-) -> Dict[str, float]:
-    """Khớp tham số (midpoint, slope) cho hàm sigmoid 1D trên tập hiệu chuẩn (pure Python)."""
-    pairs = [(x, y) for x, y in zip(raw_values, labels) if x is not None and math.isfinite(x)]
-    if len(pairs) < 6 or len({y for _, y in pairs}) < 2:
-        return {}
-
-    xs = [x for x, _ in pairs]
-    ys = [float(y) for _, y in pairs]
-    mu = sum(xs) / len(xs)
-    sd = math.sqrt(sum((x - mu) ** 2 for x in xs) / len(xs)) or 1.0
-    zs = [(x - mu) / sd for x in xs]
-
-    # Logistic regression với L2 nhẹ: P(y=1) = sigmoid(w * z + b)
-    w = 1.0 if higher_is_ai else -1.0
-    b = 0.0
-    lr = 0.25
-    l2 = 1e-2
-    n = float(len(zs))
-    for _ in range(400):
-        gw = 0.0
-        gb = 0.0
-        for z, y in zip(zs, ys):
-            p = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, w * z + b))))
-            err = p - y
-            gw += err * z
-            gb += err
-        w -= lr * (gw / n + l2 * w)
-        b -= lr * (gb / n)
-
-    # Quy đổi về dạng chuẩn của pdf_auditor:
-    # - higher_is_ai=True (Fast-DetectGPT): sigmoid(slope * (x - midpoint))
-    # - higher_is_ai=False (Binoculars)   : sigmoid(-slope * (x - midpoint))
-    raw_slope = w / sd
-    if abs(raw_slope) < 1e-6:
-        return {}
-    midpoint = mu - (b / w) * sd
-    slope = abs(raw_slope)
-    return {
-        "midpoint": round(midpoint, 4),
-        "slope": round(slope, 4),
-        "higher_is_ai": higher_is_ai,
-    }
-
-
 def score_rows(
     rows: List[Row],
     scorer: str,
@@ -236,131 +197,93 @@ def score_rows(
                 "Hãy chạy trên môi trường có GPU/PyTorch (vd Google Colab) hoặc cài: pip install -e \".[full]\""
             ) from exc
 
-        if scorer in ("binoculars", "ensemble"):
-            try:
-                import binoculars  # noqa: F401
-            except ImportError as exc:
-                if scorer == "binoculars":
-                    raise RuntimeError(
-                        "Không thể chạy --scorer binoculars vì chưa cài gói `binoculars` "
-                        "(git clone https://github.com/ahans30/Binoculars.git && pip install -e ./Binoculars --no-deps)."
-                    ) from exc
-
         from pdf_auditor.ai_detectors.calibration import binoculars_score_to_prob, fastdetect_score_to_prob
-        from pdf_auditor.ai_detectors.ensemble import run_ai_detectors
-        from pdf_auditor.models import AuditConfig, PageResult, ParagraphResult
+        from pdf_auditor.ai_detectors.neural import run_signal_extraction
+        from pdf_auditor.ai_detectors.scorer import AIScorer
+        from pdf_auditor.ai_detectors.stylometry_layer import compute_stylometry_vn, get_vietnamese_tokenizer
+        from pdf_auditor.models import AuditConfig
+        from pdf_auditor.runtime import resolve_device
 
-        pages: List[PageResult] = []
-        for idx, r in enumerate(rows, start=1):
-            txt = str(r["text"])
-            pa = ParagraphResult(
-                page_num=idx,
-                para_index=1,
-                text=txt,
-                word_count=len(txt.split()),
-                bbox=(0.0, 0.0, 100.0, 100.0),
-            )
-            pages.append(
-                PageResult(
-                    page_num=idx,
-                    page_width=595.0,
-                    page_height=842.0,
-                    full_text=txt,
-                    opening_excerpt=txt[:120],
-                    word_count=pa.word_count,
-                    is_valid=True,
-                    paragraphs=[pa],
-                )
-            )
-        cfg = AuditConfig(
-            pdf_path="benchmark.pdf",
-            enable_sentence_drilldown=False,
-            enable_web_check=False,
-            exclude_quotes=False,
-            exclude_references=False,
-        )
-        active_models, fd_model_used = run_ai_detectors(pages, cfg)
+        cfg = AuditConfig(pdf_path="benchmark.pdf", enable_sentence_drilldown=False)
+        tokenize_fn, stylo_engine = get_vietnamese_tokenizer()
+        texts = [str(r["text"]) for r in rows]
+        run = run_signal_extraction(list(dict.fromkeys(texts)), cfg, resolve_device(cfg.device))
 
         # Kiểm tra chặt: tuyệt đối không âm thầm trả điểm 50.0 giả khi mô hình lỗi/thiếu!
-        if scorer == "binoculars":
-            missing = sum(1 for p in pages if p.paragraphs[0].bino_raw_score is None)
-            if missing == len(pages):
-                raise RuntimeError(
-                    "Lớp Binoculars không trả về điểm thô nào (kiểm tra cài đặt `binoculars`, VRAM hoặc lỗi tải model)."
-                )
-        elif scorer == "fastdetect":
-            missing = sum(1 for p in pages if p.paragraphs[0].fastdetect_raw_score is None)
-            if missing == len(pages):
-                raise RuntimeError(
-                    f"Lớp Fast-DetectGPT không trả về điểm thô nào (model={fd_model_used})."
-                )
-        elif scorer == "ensemble":
-            has_bino = any(p.paragraphs[0].bino_raw_score is not None for p in pages)
-            has_fd = any(p.paragraphs[0].fastdetect_raw_score is not None for p in pages)
-            if not has_bino:
-                missing_layers.append("binoculars")
-            if not has_fd:
-                missing_layers.append("fastdetect")
+        has_bino = run.pair_ok and any("xppl" in v for v in run.pair.values())
+        has_fd = run.pair_ok and any("fd_base" in v for v in run.pair.values())
+        if scorer == "binoculars" and not has_bino:
+            raise RuntimeError(
+                "Lớp Binoculars không trả về điểm thô nào (kiểm tra cài đặt `transformers`, VRAM hoặc lỗi tải model)."
+            )
+        if scorer == "fastdetect" and not has_fd:
+            raise RuntimeError("Lớp Fast-DetectGPT không trả về điểm thô nào (cặp model chấm không chạy được).")
+        if scorer == "ensemble":
             if not has_bino and not has_fd:
                 raise RuntimeError(
-                    f"Scorer `ensemble` không chạy được lớp neural nào (active_models={active_models}). "
-                    "Hãy chạy trên môi trường có GPU/PyTorch + Binoculars/Transformers."
+                    f"Scorer `ensemble` không chạy được lớp neural nào (cặp model={'OK' if run.pair_ok else 'LỖI'}, "
+                    f"model phụ={run.extra_model}). Hãy chạy trên môi trường có GPU/PyTorch + Transformers."
                 )
-            if missing_layers:
-                msg = (
-                    f"Scorer `ensemble` bị thiếu lớp neural: {', '.join(missing_layers)} "
-                    f"(active_models={active_models})."
-                )
+            if not run.extra_ok:
+                # Model chấm phụ (SeaLLMs) chỉ là tín hiệu thứ 12: thiếu nó vẫn chấm được bằng bộ hệ số 10 tín hiệu.
+                missing_layers.append("fastdetect-extra")
+                msg = f"Scorer `ensemble` chạy không có model chấm phụ ({run.extra_model})."
                 if not allow_partial_ensemble:
-                    raise RuntimeError(
-                        msg + " Truyền --allow-partial-ensemble nếu bạn cố ý đo ensemble thiếu lớp."
-                    )
+                    raise RuntimeError(msg + " Truyền --allow-partial-ensemble nếu bạn cố ý đo như vậy.")
                 print(f"⚠️  CẢNH BÁO: {msg}", file=sys.stderr)
 
+        scorer_model = AIScorer()
         scores = []
         records = []
-        for r, p in zip(rows, pages):
-            pa = p.paragraphs[0]
-            bino_raw = pa.bino_raw_score
-            fd_raw = pa.fastdetect_raw_score
+        for r, text in zip(rows, texts):
+            sig = {**(run.pair.get(text) or {}), **(run.extra.get(text) or {})}
+            sp, burst, ttr, cliche_hits, _ = compute_stylometry_vn(text, tokenize_fn)
+            bino_raw = sig.get("xppl")
+            fd_raw = sig.get("fd_base")
             bino_unshrunk = (
-                binoculars_score_to_prob(bino_raw, cfg.bino_midpoint, cfg.bino_slope)
-                if bino_raw is not None
-                else None
+                binoculars_score_to_prob(bino_raw, cfg.bino_midpoint, cfg.bino_slope) if bino_raw is not None else None
             )
             fd_unshrunk = (
                 fastdetect_score_to_prob(fd_raw, cfg.fastdetect_midpoint, cfg.fastdetect_slope)
-                if fd_raw is not None
-                else None
+                if fd_raw is not None else None
             )
             if scorer == "binoculars":
                 if bino_unshrunk is None:
-                    raise RuntimeError(f"Mẫu trang {p.page_num} thiếu điểm bino_raw_score.")
+                    raise RuntimeError(f"Mẫu '{text[:40]}…' thiếu điểm Binoculars.")
                 sc = bino_unshrunk
             elif scorer == "fastdetect":
                 if fd_unshrunk is None:
-                    raise RuntimeError(f"Mẫu trang {p.page_num} thiếu điểm fastdetect_raw_score.")
+                    raise RuntimeError(f"Mẫu '{text[:40]}…' thiếu điểm Fast-DetectGPT.")
                 sc = fd_unshrunk
             else:
-                sc = float(pa.ensemble_ai_prob)
+                # Mỗi mẫu là một đoạn đứng một mình -> mô hình tổng hợp dùng bộ hệ số chỉ theo tín hiệu riêng đoạn.
+                result = scorer_model.score({**sig, "stylo": sp}, None, cfg.ai_logit_midpoint, cfg.ai_logit_slope)
+                if result is None:
+                    raise RuntimeError(
+                        "Mô hình tổng hợp chưa khớp hệ số (ai_detectors/coefficients.py trống): chạy benchmarks/fit_ai_model.py."
+                    )
+                sc = float(result.prob)
 
             scores.append(sc)
             records.append(
                 {
                     "label": r["label"],
                     "domain": r.get("domain", "unknown"),
-                    "word_count": pa.effective_word_count,
+                    "split_group": r.get("split_group"),
+                    "word_count": len(text.split()),
                     "score": sc,
                     "bino_raw": bino_raw,
                     "bino_prob_unshrunk": bino_unshrunk,
-                    "bino_prob_shrunk": pa.bino_ai_prob,
                     "fastdetect_raw": fd_raw,
                     "fastdetect_prob_unshrunk": fd_unshrunk,
-                    "fastdetect_prob_shrunk": pa.fastdetect_ai_prob,
-                    "stylometry_prob": pa.stylometry_ai_prob,
-                    "ensemble_prob": pa.ensemble_ai_prob,
-                    "ai_level": pa.ai_level,
-                    "confidence": pa.confidence,
+                    "stylometry_prob": sp,
+                    "burstiness_std": burst,
+                    "ttr_value": ttr,
+                    "cliche_hits": cliche_hits,
+                    # Tín hiệu thô để khớp lại mô hình tổng hợp ngoại tuyến (benchmarks/fit_ai_model.py)
+                    "signals": sig,
+                    "ensemble_prob": sc if scorer == "ensemble" else None,
+                    "stylo_engine": stylo_engine,
                 }
             )
         return scores, records, missing_layers
@@ -368,56 +291,6 @@ def score_rows(
     raise ValueError(
         f"Scorer không hỗ trợ: {scorer} (hỗ trợ: stylometry, binoculars, fastdetect, ensemble, column:<tên>)"
     )
-
-
-def auroc(labels: List[int], scores: List[float]) -> float:
-    """AUROC xử lý ties bằng thứ hạng trung bình, O(n log n) (khớp bản đếm cặp O(n²))."""
-    n = len(labels)
-    if n == 0:
-        return float("nan")
-    n_pos = sum(1 for l in labels if l == 1)
-    n_neg = sum(1 for l in labels if l == 0)
-    if n_pos == 0 or n_neg == 0:
-        return float("nan")
-    pairs = sorted(zip(scores, labels), key=lambda t: t[0])
-    rank_sum = 0.0
-    i = 0
-    while i < n:
-        j = i
-        while j + 1 < n and pairs[j + 1][0] == pairs[i][0]:
-            j += 1
-        avg_rank = (i + 1 + j + 1) / 2.0
-        for k in range(i, j + 1):
-            if pairs[k][1] == 1:
-                rank_sum += avg_rank
-        i = j + 1
-    return (rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
-
-
-def average_precision(labels: List[int], scores: List[float]) -> float:
-    """PR-AUC (average precision) xử lý ties theo nhóm ngưỡng."""
-    n_pos = sum(1 for l in labels if l == 1)
-    if n_pos == 0:
-        return float("nan")
-    order = sorted(zip(scores, labels), key=lambda t: -t[0])
-    tp, fp = 0, 0
-    ap = 0.0
-    prev_recall = 0.0
-    i = 0
-    n = len(order)
-    while i < n:
-        thr = order[i][0]
-        while i < n and order[i][0] == thr:
-            if order[i][1] == 1:
-                tp += 1
-            else:
-                fp += 1
-            i += 1
-        recall = tp / n_pos
-        precision = tp / (tp + fp) if (tp + fp) else 0.0
-        ap += (recall - prev_recall) * precision
-        prev_recall = recall
-    return ap
 
 
 def _percentile(values: List[float], pct: float) -> float:
@@ -496,21 +369,6 @@ def bootstrap_metric_ci(
     }
 
 
-def metrics_at(labels: List[int], scores: List[float], threshold: float) -> Dict[str, float]:
-    tp = sum(1 for l, s in zip(labels, scores) if l == 1 and s >= threshold)
-    fp = sum(1 for l, s in zip(labels, scores) if l == 0 and s >= threshold)
-    fn = sum(1 for l, s in zip(labels, scores) if l == 1 and s < threshold)
-    tn = sum(1 for l, s in zip(labels, scores) if l == 0 and s < threshold)
-    return {
-        "threshold": threshold,
-        "accuracy": (tp + tn) / max(1, len(labels)),
-        "tpr_recall": tp / max(1, tp + fn),
-        "fpr": fp / max(1, fp + tn),
-        "precision": tp / max(1, tp + fp),
-        "f1": 2 * tp / max(1, 2 * tp + fp + fn),
-    }
-
-
 def calibration_metrics(labels: List[int], scores: List[float], bins: int = 10) -> Dict[str, float]:
     probs = [min(1.0, max(0.0, s / 100.0)) for s in scores]
     brier = sum((p - l) ** 2 for p, l in zip(probs, labels)) / max(1, len(labels))
@@ -522,18 +380,6 @@ def calibration_metrics(labels: List[int], scores: List[float], bins: int = 10) 
                 sum(probs[i] for i in idx) / len(idx) - sum(labels[i] for i in idx) / len(idx)
             )
     return {"brier": brier, "ece": ece}
-
-
-def threshold_for_fpr(labels: List[int], scores: List[float], target_fpr: float) -> float:
-    """Ngưỡng thấp nhất đạt FPR <= mục tiêu trên tập hiệu chuẩn."""
-    neg_sorted = sorted((s for l, s in zip(labels, scores) if l == 0), reverse=True)
-    if not neg_sorted:
-        return 100.0
-    allowed_fp = int(math.floor(target_fpr * len(neg_sorted)))
-    if allowed_fp >= len(neg_sorted):
-        return 0.0
-    # Điểm của mẫu người thứ (allowed_fp+1) cao nhất: ngưỡng phải cao hơn nó.
-    return round(min(100.0, neg_sorted[allowed_fp] + 0.1), 1)
 
 
 def stratified_split(rows: List[Row], scores: List[float], seed: int = 42) -> Tuple[List[int], List[int]]:

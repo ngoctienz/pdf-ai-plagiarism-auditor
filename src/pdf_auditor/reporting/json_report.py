@@ -62,6 +62,8 @@ def generate_json_report(
                             "level": pa.ai_level,
                             "confidence": pa.confidence,
                             "confidence_reasons": pa.confidence_reasons,
+                            "scorer_pattern": pa.ai_pattern,
+                            "context_word_count": pa.context_word_count,
                             "model_votes": pa.model_votes,
                             "active_models": pa.active_models,
                             "binoculars_raw": pa.bino_raw_score,

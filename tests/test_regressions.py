@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from pdf_auditor.ai_detectors import compute_ensemble_metrics, compute_stylometry_vn
+from pdf_auditor.ai_detectors import AIScorer, compute_stylometry_vn, level_from_prob
 from pdf_auditor.ai_detectors.ensemble import run_ai_detectors
 from pdf_auditor.cli import parse_args
 from pdf_auditor.models import AuditConfig, PageResult, ParagraphResult
@@ -82,19 +82,10 @@ def test_stylometry_formal_human_vietnamese_below_vote():
     assert prob < 65.0  # dưới ngưỡng vote của lớp stylometry
 
 
-def test_high_level_requires_neural_vote():
-    cfg = AuditConfig(pdf_path="x.pdf")
-    # Chỉ stylometry (không neural) dù điểm rất cao cũng không gắn cờ đỏ.
-    _, _, ens, votes, active, level = compute_ensemble_metrics(None, None, 99.0, cfg)
-    assert active == 1 and level == "insufficient"
-    _, _, _, _, no_active, no_active_level = compute_ensemble_metrics(None, None, None, cfg)
-    assert no_active == 0 and no_active_level == "insufficient"
-    # Một lớp neural và stylometry cũng không được giả làm ensemble đầy đủ.
-    _, _, _, _, partial_active, partial_level = compute_ensemble_metrics(0.75, None, 99.0, cfg)
-    assert partial_active == 2 and partial_level == "insufficient"
-    # Có đủ hai lớp neural đồng thuận thì mới lên mức cao.
-    *_, level2 = compute_ensemble_metrics(0.75, 2.8, 82.0, cfg)
-    assert level2 == "high"
+def test_stylometry_alone_never_scores_ai():
+    # Chỉ stylometry (không neural) dù điểm rất cao cũng không đủ căn cứ chấm AI.
+    assert AIScorer().score({"stylo": 99.0}) is None
+    assert level_from_prob(None, 85.0, 60.0) == "insufficient"
 
 
 def test_missing_torch_degrades_to_stylometry(monkeypatch):
@@ -104,7 +95,8 @@ def test_missing_torch_degrades_to_stylometry(monkeypatch):
     active, fd_model = run_ai_detectors([page], cfg)
     assert fd_model == "unavailable"
     assert page.paragraphs[0].stylometry_ai_prob is not None
-    assert page.paragraphs[0].ai_level != "high"
+    assert page.paragraphs[0].ai_level == "insufficient"
+    assert page.ai_level == "insufficient"
 
 
 def test_empty_reference_directory_warns_and_runs_self_check(tmp_path, capsys):
