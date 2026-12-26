@@ -37,7 +37,7 @@ Công cụ mã nguồn mở **hỗ trợ sàng lọc văn bản AI 3 lớp & đ�
 | Màu | Ý nghĩa | Tiêu chí |
 | --- | --- | --- |
 | 🔴 Đỏ nhạt | AI Mức cao | Điểm tổng hợp $\ge 75\%$ **VÀ** $\ge 2/3$ lớp AI cảnh báo |
-| 🟡 Vàng nhạt | AI Trung bình | Điểm tổng hợp $55\text{–}74.9\%$ **HOẶC** 1 lớp AI báo động mạnh |
+| 🟡 Vàng nhạt | AI Trung bình | Điểm tổng hợp $50\text{–}74.9\%$ **HOẶC** 1 lớp AI báo động mạnh |
 | 🟣 Tím nhạt | Copy nguyên văn | Khớp chuỗi trực tiếp từ Tầng 4A (`copydetect`) |
 | 🔵 Xanh dương nhạt | Paraphrase / Trùng ý | Độ tương đồng ngữ nghĩa `BAAI/bge-m3` $\ge 0.85$ |
 | 🟠 Cam nhạt | Trùng nguồn Internet | Khớp câu với kết quả DuckDuckGo / Wikipedia VN (kèm URL) |
@@ -133,8 +133,8 @@ Ba preset trong `AuditConfig.sensitivity` (giá trị tùy chỉnh tường minh
 | Preset | Mục tiêu | Thay đổi so với `balanced` |
 | --- | --- | --- |
 | `strict` | Giảm dương tính giả | `ai_high_threshold=80`, `ai_medium_threshold=62`, `shrinkage_k=60` |
-| `balanced` | Mặc định hiện hành | `ai_high_threshold=75`, `ai_medium_threshold=55`, `shrinkage_k=40` |
-| `screening` | Tăng độ nhạy sàng lọc | `ai_medium_threshold=50`, `shrinkage_k=25`, soi câu từ 45%, đoạn tin cậy thấp (<60 từ/bullet) chỉ được lên **vàng**, không bao giờ lên đỏ |
+| `balanced` | Mặc định hiện hành | `ai_high_threshold=75`, `ai_medium_threshold=50`, `shrinkage_k=25`, soi câu từ 45%, đoạn tin cậy thấp chỉ lên **vàng** |
+| `screening` | Tăng độ nhạy sàng lọc | `ai_medium_threshold=45`, `shrinkage_k=15`, soi câu từ 40%, đoạn tin cậy thấp (<40 từ/bullet) chỉ được lên **vàng**, không bao giờ lên đỏ |
 
 ```bash
 # Chế độ ưu tiên độ nhạy khi rà soát thủ công toàn bộ tài liệu
@@ -173,7 +173,7 @@ python benchmarks/fit_calibration.py --scores benchmarks/scores_iccsies_neural.j
 | `--no-sentence-drilldown` | `False` | Tắt soi chi tiết cấp câu cho đoạn nghi AI |
 | `--sensitivity` | `balanced` | Preset độ nhạy: `strict` (giảm dương tính giả) / `balanced` / `screening` (ưu tiên độ nhạy sàng lọc) |
 | `--window-agg` | `mean` | Gộp điểm Fast-DetectGPT qua các cửa sổ 128 token (`mean` / `p75` / `max`) |
-| `--drilldown-min-prob` | theo preset (`55`, screening `45`) | Ngưỡng nghi AI (%) để bật soi chi tiết cấp câu |
+| `--drilldown-min-prob` | theo preset (balanced `45`, screening `40`, strict `55`) | Ngưỡng nghi AI (%) để bật soi chi tiết cấp câu |
 | `--sentence-signal` / `--no-sentence-signal` | `False` | Tín hiệu cấp câu thử nghiệm: nâng đoạn trộn người+AI lên mức vàng (không bao giờ lên đỏ) |
 | `--ocr` | `False` | Bật OCR (Tesseract `vie+eng`) cho trang PDF dạng ảnh scan |
 | `--device` | `auto` | Thiết bị chạy mô hình (`auto`, `cuda`, `cpu`) |

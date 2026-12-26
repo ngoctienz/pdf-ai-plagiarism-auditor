@@ -10,16 +10,16 @@ from typing import Dict, List, Optional, Tuple
 # các trường người dùng chưa tự đặt giá trị khác.
 _BALANCED_DEFAULTS: Dict[str, object] = {
     "ai_high_threshold": 75.0,
-    "ai_medium_threshold": 55.0,
+    "ai_medium_threshold": 50.0,
     "bino_vote_prob": 60.0,
     "bino_strong_prob": 80.0,
     "fastdetect_vote_prob": 65.0,
     "fastdetect_strong_prob": 80.0,
     "stylometry_vote_prob": 70.0,
     "stylometry_strong_prob": 90.0,
-    "shrinkage_k": 40.0,
-    "sentence_drilldown_min_prob": 55.0,
-    "allow_low_confidence_medium": False,
+    "shrinkage_k": 25.0,
+    "sentence_drilldown_min_prob": 45.0,
+    "allow_low_confidence_medium": True,
 }
 
 # Preset độ nhạy:
@@ -39,9 +39,9 @@ _SENSITIVITY_PRESETS: Dict[str, Dict[str, object]] = {
     "balanced": dict(_BALANCED_DEFAULTS),
     "screening": {
         "ai_high_threshold": 75.0,
-        "ai_medium_threshold": 50.0,
-        "shrinkage_k": 25.0,
-        "sentence_drilldown_min_prob": 45.0,
+        "ai_medium_threshold": 45.0,
+        "shrinkage_k": 15.0,
+        "sentence_drilldown_min_prob": 40.0,
         "allow_low_confidence_medium": True,
     },
 }
@@ -79,11 +79,11 @@ class AuditConfig:
     sensitivity: str = "balanced"
 
     # Hiệu chuẩn bổ sung (có thể fit bằng benchmarks/fit_calibration.py)
-    shrinkage_k: float = 40.0  # k trong factor = w / (w + k) khi kéo xác suất neural về 50%
-    fastdetect_window_agg: str = "mean"  # mean | p75 | max — gộp điểm các cửa sổ 128 token
-    sentence_drilldown_min_prob: float = 55.0  # ngưỡng nghi AI để soi cấp câu
-    allow_low_confidence_medium: bool = False  # đoạn tin cậy thấp chỉ được lên mức vàng
-    use_sentence_signal: bool = False  # tín hiệu cấp câu thử nghiệm để nâng mức vàng
+    shrinkage_k: float = 25.0  # k trong factor = w / (w + k) khi kéo xác suất neural về 50%
+    fastdetect_window_agg: str = "p75"  # mean | p75 | max — gộp điểm các cửa sổ 128 token
+    sentence_drilldown_min_prob: float = 45.0  # ngưỡng nghi AI để soi cấp câu
+    allow_low_confidence_medium: bool = True  # đoạn tin cậy thấp chỉ được lên mức vàng, không bao giờ lên đỏ
+    use_sentence_signal: bool = True  # tín hiệu cấp câu nâng đoạn trộn người+AI lên mức vàng
     sentence_signal_weight: float = 0.3
 
     # Tầng 4C — Quét nguồn Internet (mặc định TẮT vì câu trích từ tài liệu
@@ -112,7 +112,7 @@ class AuditConfig:
 
     # Ngưỡng tổng hợp Ensemble AI
     ai_high_threshold: float = 75.0    # >= 75% VÀ >= 2/3 lớp
-    ai_medium_threshold: float = 55.0  # 55-74.9% HOẶC 1 lớp mạnh
+    ai_medium_threshold: float = 50.0  # 50-74.9% HOẶC 1 lớp mạnh
 
     # Ngưỡng Đạo văn (4A CopyDetect + 4B BGE-M3)
     plagiarism_para_pct_threshold: float = 15.0

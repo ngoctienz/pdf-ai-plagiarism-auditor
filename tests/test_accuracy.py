@@ -178,7 +178,7 @@ def test_page_score_is_weighted_average_of_paragraph_probs():
     max_para = max(p.ensemble_ai_prob for p in page.paragraphs)
     # Trang không được "thổi phồng" cao hơn mọi đoạn con sau khi đoạn ngắn bị shrinkage.
     assert page.ensemble_ai_prob <= max_para + 0.2
-    assert page.ai_level == "insufficient"
+    assert page.ai_level == "medium"  # đoạn ngắn tin cậy thấp: tối đa vàng ở balanced
 
 
 def test_semantic_keeps_paraphrase_signal_on_verbatim_paragraph():

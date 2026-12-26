@@ -33,11 +33,11 @@ def _load_script(name: str, filename: str):
 
 def test_sensitivity_presets_and_custom_override():
     screening = AuditConfig(pdf_path="x.pdf", sensitivity="screening")
-    assert screening.ai_medium_threshold == 50.0
+    assert screening.ai_medium_threshold == 45.0
     assert screening.ai_high_threshold == 75.0  # giữ ngưỡng đỏ để bảo vệ precision
-    assert screening.shrinkage_k == 25.0
+    assert screening.shrinkage_k == 15.0
     assert screening.allow_low_confidence_medium is True
-    assert screening.sentence_drilldown_min_prob == 45.0
+    assert screening.sentence_drilldown_min_prob == 40.0
 
     strict = AuditConfig(pdf_path="x.pdf", sensitivity="strict")
     assert strict.ai_high_threshold == 80.0
@@ -72,7 +72,7 @@ def test_cli_help_exits_cleanly(capsys):
 def test_cli_sensitivity_and_window_flags():
     cfg = parse_args(["--pdf", "x.pdf", "--sensitivity", "screening"])
     assert cfg.sensitivity == "screening"
-    assert cfg.ai_medium_threshold == 50.0
+    assert cfg.ai_medium_threshold == 45.0
     assert cfg.allow_low_confidence_medium is True
 
     cfg2 = parse_args(["--pdf", "x.pdf", "--window-agg", "p75", "--sentence-signal"])
@@ -112,7 +112,7 @@ def test_low_confidence_medium_guardrails():
 
 def test_sentence_signal_boost_only_yellow():
     cfg_on = AuditConfig(pdf_path="x.pdf", use_sentence_signal=True)
-    cfg_off = AuditConfig(pdf_path="x.pdf")
+    cfg_off = AuditConfig(pdf_path="x.pdf", use_sentence_signal=False)
     para = ParagraphResult(page_num=1, para_index=1, text="x", word_count=120, bbox=(0, 0, 1, 1))
     para.ensemble_ai_prob = 45.0
     para.ai_level = "low"
@@ -155,10 +155,15 @@ def test_screening_allows_short_ai_paragraph_only_yellow():
         word_count=para.word_count, is_valid=True, paragraphs=[para],
     )
 
+    # balanced nay cũng cho đoạn ngắn lên tối đa vàng (không đỏ, không insufficient)
     pages_bal = [PageResult(**{**page.__dict__, "paragraphs": [ParagraphResult(**para.__dict__)]})]
     run_ai_detectors(pages_bal, AuditConfig(pdf_path="x.pdf", mock_ai=True))
     assert pages_bal[0].paragraphs[0].confidence == "low"
-    assert pages_bal[0].paragraphs[0].ai_level == "insufficient"
+    assert pages_bal[0].paragraphs[0].ai_level == "medium"
+
+    pages_strict = [PageResult(**{**page.__dict__, "paragraphs": [ParagraphResult(**para.__dict__)]})]
+    run_ai_detectors(pages_strict, AuditConfig(pdf_path="x.pdf", mock_ai=True, sensitivity="strict"))
+    assert pages_strict[0].paragraphs[0].ai_level == "insufficient"
 
     pages_scr = [PageResult(**{**page.__dict__, "paragraphs": [ParagraphResult(**para.__dict__)]})]
     run_ai_detectors(pages_scr, AuditConfig(pdf_path="x.pdf", mock_ai=True, sensitivity="screening"))

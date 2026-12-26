@@ -55,7 +55,7 @@ def test_quoted_passage_scored_when_exclusion_off():
     # và độ tin cậy thấp nên chỉ ở mức trung bình, không gắn cờ đỏ.
     assert page.paragraphs[0].ensemble_ai_prob >= 60
     assert page.paragraphs[0].confidence == "low"
-    assert page.paragraphs[0].ai_level == "insufficient"
+    assert page.paragraphs[0].ai_level == "medium"  # tin cậy thấp: tối đa vàng, không đỏ
 
 
 def test_quoted_passage_excluded_from_semantic_layer():

@@ -49,20 +49,20 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> AuditConfig:
     p.add_argument(
         "--window-agg",
         choices=["mean", "p75", "max"],
-        default="mean",
-        help="Cách gộp điểm Fast-DetectGPT qua các cửa sổ 128 token (mặc định mean).",
+        default="p75",
+        help="Cách gộp điểm Fast-DetectGPT qua các cửa sổ 128 token (mặc định p75, chống pha loãng đoạn trộn).",
     )
     p.add_argument(
         "--drilldown-min-prob",
         type=float,
         default=None,
-        help="Ngưỡng nghi AI (%%) để bật soi chi tiết cấp câu (mặc định theo preset: 55, screening 45).",
+        help="Ngưỡng nghi AI (%%) để bật soi chi tiết cấp câu (mặc định theo preset: balanced 45, screening 40, strict 55).",
     )
     p.add_argument(
         "--sentence-signal",
         action=argparse.BooleanOptionalAction,
-        default=False,
-        help="Bật tín hiệu cấp câu thử nghiệm để nâng đoạn trộn người+AI lên mức vàng",
+        default=True,
+        help="Tín hiệu cấp câu nâng đoạn trộn người+AI lên mức vàng (mặc định bật, tắt bằng --no-sentence-signal)",
     )
     p.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto", help="Thiết bị chạy mô hình.")
     p.add_argument("--skip-ai", action="store_true", help="Bỏ qua bước kiểm tra AI (chỉ chạy đạo văn).")

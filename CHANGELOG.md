@@ -4,6 +4,9 @@ Mọi thay đổi đáng chú ý của dự án được ghi nhận tại đây 
 
 ## [Unreleased]
 
+### Changed
+- **Tăng độ nhạy check AI ở mặc định `balanced`** (phản hồi thực tế: check AI bỏ sót nhiều, phạm vi kết luận quá hẹp): ngưỡng vàng 55 → 50, `shrinkage_k` 40 → 25, soi cấp câu từ 45%, đoạn tin cậy thấp được lên tối đa vàng (không bao giờ đỏ) ngay ở `balanced`; cổng độ tin cậy thấp hạ 60 → 40 từ hiệu dụng; tín hiệu cấp câu và gộp cửa sổ Fast-DetectGPT `p75` (chống pha loãng đoạn trộn) bật mặc định. Preset `screening` nhạy hơn nữa (vàng từ 45, `shrinkage_k=15`, soi câu từ 40%); `strict` giữ nguyên thận trọng. Ngưỡng đỏ 75 và yêu cầu 2/3 lớp đồng thuận không đổi để bảo vệ precision. Notebook Colab thêm tham số chọn độ nhạy.
+
 ### Added
 - OCR tùy chọn (`--ocr`, `AuditConfig.enable_ocr`, `extractor.py`, notebook Colab): dùng Tesseract `vie+eng` qua PyMuPDF cho trang PDF dạng ảnh scan không có lớp văn bản; thiếu Tesseract sẽ cảnh báo một lần và bỏ qua trang thay vì lỗi.
 - Preset độ nhạy `AuditConfig.sensitivity` (`strict` | `balanced` | `screening`) và cờ CLI `--sensitivity`: `screening` hạ ngưỡng cảnh báo vàng (`ai_medium_threshold=50`), giảm shrinkage văn ngắn (`shrinkage_k=25`), soi cấp câu từ 45% và cho phép đoạn tin cậy thấp chỉ lên mức vàng (không bao giờ lên đỏ); `strict` nâng ngưỡng đỏ/vàng để giảm dương tính giả. Giá trị tùy chỉnh tường minh luôn được ưu tiên.

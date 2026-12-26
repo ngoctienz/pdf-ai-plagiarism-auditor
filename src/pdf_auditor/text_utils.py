@@ -106,7 +106,7 @@ def text_confidence(text: str) -> Tuple[str, List[str]]:
     """
     words = count_words(text)
     reasons: List[str] = []
-    if words < 60:
+    if words < 40:
         reasons.append(f"chỉ {words} từ hiệu dụng")
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     bullet_lines = sum(1 for ln in lines if _BULLET_LINE_RE.match(ln))
@@ -121,7 +121,7 @@ def text_confidence(text: str) -> Tuple[str, List[str]]:
             reasons.append("nhiều ký hiệu phi văn bản")
     if reasons:
         return "low", reasons
-    if words < 120:
+    if words < 100:
         return "medium", [f"{words} từ hiệu dụng"]
     return "high", []
 
